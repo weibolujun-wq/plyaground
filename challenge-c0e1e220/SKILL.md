@@ -22,6 +22,7 @@ description: Analyse scientific tables and SQLite snapshots, reconcile observati
 S=/skills/weekly-skill
 python3 -B "$S/analyse.py" schema /input/实际文件.db
 python3 -B "$S/analyse.py" plan.json run01
+python3 -B "$S/audit_check.py" run01 实际输入.csv
 ```
 
 只读 SQLite，记录表结构、SQL、参数、返回行数和字段映射。先查 NULL、重复键、typeof、范围、连接前后行数及孤立键，再按任务查询。示例模板（标识符按真实 schema 替换，值用参数绑定）：
@@ -49,7 +50,17 @@ FROM measurements GROUP BY grp ORDER BY grp;
 - 连续关联先查散点、非线性与分层。linear 含截距，提供普通 OLS 和 HC3 近似 t 区间、R²、调整 R²、整体经典 F 和逐行杠杆值、Cook 距离。单预测量另有 Pearson r 和 Fisher z 近似区间。检查残差图、条件数、VIF 与异常影响；多预测量系数解释为控制列明变量后每单位变化的关联。HC3 不修复聚类或错设函数形式。秩相关另用 Spearman。完美拟合、常量列和秩亏要说明不可估部分。
 - 多结局时汇总同一检验族的未舍入 p 后调用 inference.holm，或按指定 FDR 等校正。不得通过删极端点或多次试法挑结论。按契约为关键效应给匹配区间，bootstrap 为边际百分位近似，记录重采样单位、B、种子、失败数和小样本限制。
 
+### 补充诊断与敏感性分析
+
+禁止把数值结局或预测量放在身份键里。组间和配对计划不传 predictors。不同数据库字段使用一对一映射，核对 matched_n 加各侧差异次数分别等于 CSV 和 SQL 行数。flow_by_group 加 unassigned_n 对应原始行数，pair_flow 以有完整身份标识的个体计，报告完整对和排除个体，不把配对行数当样本量。常量组或恒定配对差值保留描述并报告标准误不可用。
+
+仅在设计允许标签交换或配对内符号翻转时，在两组计划中增加 permutation（如 9999）和 exchangeability（具体设计依据）。不等方差下均值相等不足以推出标签可交换。双侧以绝对均值差计极端次数。独立组组合数不超过 50000 或配对数不超过 15 时穷举，其他情况固定种子蒙特卡洛并作加一校正。sensitivity 单独报告，禁止择小 p。
+
+linear 的 vif 与 predictors 同序，scaled_condition 基于中心化且按列归一的预测矩阵，不含截距。区分共线性与单点影响。逐一核对 review 标记（Cook 距离大于 4/n、杠杆大于 2k/n 或内部学生化残差绝对值大于 3，其中 k 含截距）。这些是复核线索，不是删行规则。
+
 ## 4. 复核和解读
+
+每次运行后用 audit_check.py 指向实际原始 CSV 和对应运行目录，如上所示。若失败，先查明映射、分母或代码问题再生成交付物。它重读原值、输出表和审计表，以标准库统计量重算均值差、SE、df、p、区间与 Holm 校正，回归用 lstsq 复核系数和 R²。分布尾函数与主程序共享，另用 SciPy 或已知恒等式核对。partial 只检查来源及描述；仍需复查纳入依据、科学设计、总体 F、重采样和最终契约。
 
 对最终纳入 ID 独立复算 n、均值、方差、df 和关键效应方向。有 SciPy 时用 ttest_ind(equal_var=False)、ttest_rel、linregress 等与主路径交叉核对。两组同假设时 F=t²，简单带截距回归 R²=r²。未校正双侧检验与同法同水平区间应一致。检查 p 在 [0,1]、区间有序、表格和图上 n 对应。极小 p 不能写成 p=0。显著性判断用未舍入值。保留原始精度，展示时按要求舍入。
 

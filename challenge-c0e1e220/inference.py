@@ -50,7 +50,8 @@ def describe(y,alpha=.05):
     d=dict(n=n,mean=y.mean(),min=q[0],q1=q[1],median=q[2],q3=q[3],max=q[4],
            iqr=iqr,sd=None,mean_ci=None,fences=[q[1]-1.5*iqr,q[3]+1.5*iqr],zeros=int(sum(y==0)))
     if n>1:
-        d["sd"]=y.std(ddof=1)
+        d["sd"]=0. if q[0]==q[4] else y.std(ddof=1)
+        if q[0]==q[4]: d["mean"]=float(q[0])
         if d["sd"]>0: d["mean_ci"]=interval(y.mean(),d["sd"]/m.sqrt(n),n-1,alpha)["ci"]
     d["shapiro"]=None
     if n>=3 and q[0]!=q[4]:
@@ -79,7 +80,7 @@ def compare(groups,names,alpha=.05,pooled=False):
     k=len(groups); n=np.array(list(map(len,groups)),float)
     if k<2 or n.min()<2: raise ValueError("need >=2 per group")
     v=np.array([x.var(ddof=1) for x in groups])
-    if np.any(v<=0): raise ValueError("zero within-group variance; review")
+    if np.any(v<=0) or any(np.ptp(x)==0 for x in groups): raise ValueError("zero within-group variance; review")
     means=np.array([x.mean() for x in groups])
     bf=classic([abs(x-np.median(x)) for x in groups])
     pairs=[]; family=k*(k-1)//2
@@ -106,13 +107,42 @@ def compare(groups,names,alpha=.05,pooled=False):
                 descriptive_eta2=ordinary["eta2"],brown_forsythe=None if bf is None else
                 {z:bf[z] for z in ("F","df1","df2","p")},pairs=pairs)
 
+def randomization(x,y,paired_design=False,B=9999,seed=271828):
+    from itertools import product
+    n=len(x); rng=np.random.default_rng(seed)
+    if not n or not len(y) or (paired_design and n!=len(y)): raise ValueError("invalid arms")
+    if not isinstance(B,int) or B<1000: raise ValueError("use at least 1000 draws")
+    if paired_design:
+        d=x-y; observed=d.mean()
+        exact=n<=15
+        signs=product((-1,1),repeat=n) if exact else (
+            rng.choice([-1,1],size=n) for _ in range(B))
+        values=(np.dot(s,d)/n for s in signs)
+    else:
+        pool=np.concatenate([x,y])
+        observed=x.mean()-y.mean()
+        exact=m.comb(len(pool),n)<=50000
+        groups=combinations(range(len(pool)),n) if exact else (
+            rng.choice(len(pool),n,replace=False) for _ in range(B))
+        centered=pool-pool.mean(); total=centered.sum()
+        sums=(centered[list(idx)].sum() for idx in groups)
+        values=(s/n-(total-s)/len(y) for s in sums)
+    exceed=0
+    for i,z in enumerate(values,1):
+        exceed+=int(abs(z)>=abs(observed) or m.isclose(abs(z),abs(observed),rel_tol=1e-12))
+    return dict(method="paired sign flips" if paired_design else "label permutation",
+                statistic=observed,exact=exact,draws=i,extreme=exceed,seed=None if exact else seed,
+                p=exceed/i if exact else (exceed+1)/(i+1))
+
 def paired(x,y,alpha=.05):
     if len(x)!=len(y) or len(x)<2: raise ValueError("need aligned pairs")
     d=x-y; sd=d.std(ddof=1)
+    if np.ptp(d)==0: raise ValueError("constant paired differences")
     return dict(n_pairs=len(x),difference=describe(d,alpha),
                 test=interval(d.mean(),sd/m.sqrt(len(d)),len(d)-1,alpha),dz=d.mean()/sd)
 
 def linear(X,y,names,alpha=.05):
+    if np.ptp(y)==0: raise ValueError("constant outcome")
     X=np.column_stack([np.ones(len(y)),X]); n,k=X.shape
     if n<=k or np.linalg.matrix_rank(X)!=k: raise ValueError("insufficient df or collinearity")
     inv=np.linalg.pinv(X); b=inv@y; e=y-X@b
@@ -129,6 +159,15 @@ def linear(X,y,names,alpha=.05):
              residual_sd=m.sqrt(sse/df),condition=np.linalg.cond(X),F=f,df1=k-1,df2=df,
              p=sf(max(0,f),k-1,df),residuals=describe(e,alpha),
              influence=[dict(leverage=t,residual=u,cook=u*u*t/(k*(sse/df)*(1-t)**2)) for t,u in zip(h,e)])
+    centered=X[:,1:]-X[:,1:].mean(axis=0)
+    standardized=centered/np.linalg.norm(centered,axis=0)
+    out["scaled_condition"]=np.linalg.cond(standardized)
+    out["vif"]=np.sum(np.linalg.pinv(standardized)**2,axis=1).tolist()
+    out["review_thresholds"]=dict(cook=4/n,leverage=2*k/n,absolute_studentized=3)
+    for point in out["influence"]:
+        t=point["leverage"]
+        point["studentized_internal"]=point["residual"]/m.sqrt(sse/df*(1-t))
+        point["review"]=bool(t>2*k/n or point["cook"]>4/n or abs(point["studentized_internal"])>3)
     if k==2:
         r=np.corrcoef(X[:,1],y)[0,1]
         out["pearson"]=dict(r=r,p=rows[1]["ols"]["p"],df=df,fisher_ci=None)

@@ -6,6 +6,82 @@ from inference import compare,critical,sf,linear,holm,describe,paired
 
 ROOT=Path(__file__).resolve().parent
 class Test(unittest.TestCase):
+    def test_semantic_verify(self):
+        from audit_check import verify
+        with tempfile.TemporaryDirectory() as t:
+            out=Path(t)/"run";out.mkdir()
+            run(ROOT/"demo.json",out)
+            verify(out,ROOT/"demo.csv")
+            p=out/"analysis.json"; original=p.read_bytes()
+            for key in ("estimate","df","p","p_holm","ci"):
+                r=json.loads(original)
+                r["test"]["pairs"][0][key]=[9,10] if key=="ci" else .99
+                p.write_text(json.dumps(r))
+                manifest=json.loads((out/"hashes.json").read_bytes())
+                manifest[p.name]=digest(p)
+                (out/"hashes.json").write_text(json.dumps(manifest))
+                with self.assertRaises(ValueError): verify(out,ROOT/"demo.csv")
+
+    def test_regression_diagnostics(self):
+        x=np.arange(12.)-5.5
+        X=np.column_stack([x,x*x])
+        y=2*x+np.sin(x)
+        a=linear(X,y,["age","age2"])
+        self.assertAlmostEqual(a["vif"][0],1)
+        self.assertAlmostEqual(a["scaled_condition"],1)
+        b=linear(X*[1,1e5],y,["age","age2"])
+        self.assertAlmostEqual(a["scaled_condition"],b["scaled_condition"])
+        z=np.column_stack([x,x+.01*np.cos(x)])
+        r=linear(z,y,["a","b"])
+        self.assertGreater(r["vif"][1],10000)
+        self.assertEqual(len(r["influence"]),len(y))
+        shifted=y.copy(); shifted[-1]+=200
+        extreme=linear(X,shifted,["age","age2"])
+        self.assertTrue(extreme["influence"][-1]["review"])
+        self.assertGreater(extreme["influence"][-1]["cook"],4/len(y))
+        for t in r["influence"]: self.assertIn("studentized_internal",t)
+
+    def test_permutation(self):
+        from inference import randomization
+        x=np.array([1.,2,3]); y=np.array([4.,5,6])
+        self.assertAlmostEqual(randomization(x,y)["p"],2/20)
+        self.assertAlmostEqual(randomization(x,y,paired_design=True)["p"],.25)
+        self.assertEqual(randomization(x,x)["p"],1)
+        large=np.arange(80.)
+        self.assertEqual(randomization(large,large+3,B=1000),randomization(large,large+3,B=1000))
+        with self.assertRaises(ValueError): self.trial(permutation=1000)
+        r,_=self.trial(permutation=1000,exchangeability="synthetic randomized")
+        self.assertEqual(r["sensitivity"]["draws"],70)
+
+    def test_precision(self):
+        with self.assertRaises(ValueError): paired(np.full(12,.1),np.zeros(12))
+        for x in [np.full(12,0.1), np.full(17,0.3)]:
+            self.assertIsNone(describe(x)["mean_ci"])
+            with self.assertRaises(ValueError): compare([x,np.arange(4.)],["a","b"])
+
+    def test_pairflow(self):
+        r,a=self.trial("id,arm,y\n1,A,2\n2,A,3\n1,B,1\n2,B,6\n3,A,NA\n3,B,4\n4,A,5\n",
+                       design="paired",keys=["id","arm"])
+        self.assertEqual(r["pair_flow"],dict(distinct_ids=4,complete=2,excluded=2))
+        self.assertEqual(r["flow_by_group"]["A"]["incomplete"],1)
+        self.assertEqual(r["flow_by_group"]["B"]["unpaired"],1)
+        self.assertEqual(r["test"]["n_pairs"],2)
+
+    def test_db_integrity(self):
+        data="id,arm,y\n01,A,1\n02,B,2\n"
+        r,_=self.trial(data,[("01","A",1),("02","B",2)],design="describe")
+        self.assertEqual(r["database"]["comparison"]["matched_n"],2)
+        from analyse import reconcile
+        with self.assertRaises(ValueError):
+            reconcile([{"x":"1","y":"1"}],[{"v":1}],{"x":"v","y":"v"},["x","y"],{})
+        with self.assertRaises(ValueError): reconcile([],[],{},[],{})
+
+    def test_roles(self):
+        for bad in [dict(keys=["y"]),dict(keys=["id","id"]),dict(group="y"),
+                    dict(bounds={"y":[9,1]}),dict(missing={"y":"NA"}),
+                    dict(aliases={"typo":{"A":"B"}}),dict(response="y",predictors=["id"])]:
+            with self.subTest(bad=bad),self.assertRaises(ValueError): self.trial(**bad)
+
     def test_bootstrap(self):
         from uncertainty import bootstrap
         g=[np.arange(16.),np.arange(16.)+14]
@@ -29,6 +105,8 @@ class Test(unittest.TestCase):
             c.update(db="input.db",table="test table",map={"id":"subject","arm":"arm","y":"reading"})
         (p/"plan.json").write_text(json.dumps(c))
         r=run(p/"plan.json",out)
+        from audit_check import verify
+        verify(out,p/"demo.csv")
         self.assertEqual(r["n"],len(r["analysis_records"]))
         for k,d in json.loads((out/"hashes.json").read_bytes()).items(): self.assertEqual(digest(out/k),d)
         return r,json.loads((out/"audit.json").read_bytes())
@@ -94,6 +172,9 @@ class Test(unittest.TestCase):
         self.assertEqual(r["n"],5)
         self.assertIn("IQR:y",a[-1]["flags"])
     def test_ols(self):
+        trial,_=self.trial("id,arm,y,x\n1,A,1,0\n2,A,3,1\n3,A,2,2\n4,A,5,3\n5,A,4,4\n",
+                           group=None,order=["all"],design="linear",predictors=["x"],units={"x":"1","y":"mm"})
+        self.assertAlmostEqual(trial["test"]["r2"],.64)
         x=np.arange(5.);y=np.array([1.,3,2,5,4])
         r=linear(x[:,None],y,["x"])
         self.assertAlmostEqual(r["terms"][1]["ols"]["estimate"],.8)

@@ -10,7 +10,8 @@ def bootstrap(arrays,alpha=.05,seed=271828,B=5000,paired=False):
         means=[];variances=[];medians=[]
         for start in range(0,B,128):
             draws=rng.choice(x,size=(min(B-start,128),len(x)),replace=True)
-            means.extend(draws.mean(axis=1));variances.extend(draws.var(axis=1,ddof=1))
+            means.extend(draws.mean(axis=1))
+            variances.extend(np.where(np.ptp(draws,axis=1)==0,0.,draws.var(axis=1,ddof=1)))
             medians.extend(np.median(draws,axis=1))
         return np.array(means),np.array(variances),np.array(medians)
     def ci(x):

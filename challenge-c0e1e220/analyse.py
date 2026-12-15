@@ -47,6 +47,8 @@ def canon(x,field,c):
     return c.get("aliases",{}).get(field,{}).get(s,s)
 
 def reconcile(rows,other,mapping,nums,c):
+    if not mapping or len(set(mapping.values()))!=len(mapping):
+        raise ValueError("provide a non-empty one-to-one CSV to database mapping")
     def key(r,db):
         vals=[]
         for k,v in mapping.items():
@@ -60,7 +62,11 @@ def reconcile(rows,other,mapping,nums,c):
         return tuple(vals)
     a,b=(Counter(key(r,side) for r in tab) for side,tab in [(False,rows),(True,other)])
     def diff(d): return [dict(values=[str(v) if isinstance(v,D) else v for v in key],count=n) for key,n in d.items()]
-    return dict(match=a==b,columns=list(mapping),csv_only=diff(a-b),sqlite_only=diff(b-a))
+    matched=sum((a&b).values())
+    if matched+sum((a-b).values())!=len(rows) or matched+sum((b-a).values())!=len(other):
+        raise ArithmeticError("multiset accounting")
+    return dict(match=a==b,columns=list(mapping),matched_n=matched,
+                csv_n=len(rows),sqlite_n=len(other),csv_only=diff(a-b),sqlite_only=diff(b-a))
 
 def run(plan,out):
     c=json.loads(plan.read_bytes()); base=plan.parent
@@ -69,6 +75,20 @@ def run(plan,out):
     y=c["response"]; xs=c.get("predictors",[]); group=c.get("group")
     nums=[y]+xs; keys=c.get("keys",[]); mode=c["design"]
     if mode not in ("groups","paired","linear","describe"): raise ValueError("design")
+    if c.get("permutation") and (mode not in ("groups","paired") or not c.get("exchangeability")):
+        raise ValueError("document exchangeability and a two-arm design for permutation")
+    if not isinstance(keys,list) or len(set(keys))!=len(keys) or set(keys)&set(nums):
+        raise ValueError("identity must be separate from analytical measurements")
+    if mode in ("groups","paired") and xs: raise ValueError("unused covariates change complete cases")
+    for name in ("bounds","aliases","missing"):
+        if not set(c.get(name,{}))<=set(h): raise ValueError("unknown field in "+name)
+    for tokens in c.get("missing",{}).values():
+        if not isinstance(tokens,list) or not all(isinstance(z,str) for z in tokens):
+            raise ValueError("use a list of text missing codes")
+    for k,(lo,hi) in c.get("bounds",{}).items():
+        if k not in nums or any(t is not None and not np.isfinite(t) for t in (lo,hi)) or (
+                lo is not None and hi is not None and lo>hi):
+            raise ValueError("invalid bounds: "+k)
     if mode in ("paired","groups") and not group: raise ValueError("group required")
     if mode=="linear" and not xs: raise ValueError("supply predictors")
     if mode=="paired" and (not keys or group not in keys or len(keys)<2): raise ValueError("use pair ID plus group as keys")
@@ -91,6 +111,8 @@ def run(plan,out):
             db=base/c["db"]
             schema,sql,other=database(db,c["table"])
             mapping=c["map"]
+            if not set(mapping)<=set(h) or not set(mapping.values())<={x[1] for x in schema[c["table"]]["columns"]}:
+                raise ValueError("columns absent from schema")
             if not set(nums+keys+([group] if group else []))<=set(mapping): raise ValueError("incomplete mapping")
             qc=reconcile(rows,other,mapping,nums,c)
             meta["database"]=dict(sha256=digest(db),schema=schema,sql=sql,mapping=mapping,comparison=qc)
@@ -141,12 +163,25 @@ def run(plan,out):
         ids=[k for k in keys if k!=group]
         def pairkey(a): return tuple(a["normalized"][k] for k in ids)
         both=set.intersection(*[set(map(pairkey,g)) for g in sets.values()])
+        subjects={pairkey(a) for a in audit if None not in pairkey(a)}
+        meta["pair_flow"]=dict(distinct_ids=len(subjects),complete=len(both),excluded=len(subjects-both))
         for label,g in sets.items():
             for a in g:
                 if pairkey(a) not in both: a["decision"]="unpaired"
             sets[label]=sorted([a for a in g if a["decision"]=="use"],key=pairkey)
     elif mode=="paired": meta["blockers"].append("paired design requires two levels")
     used=[a for a in audit if a["decision"]=="use"]
+    if group:
+        flow=defaultdict(Counter)
+        for a in audit:
+            level=a["normalized"][group]
+            if level is not None: flow[level][a["decision"]]+=1
+        meta["flow_by_group"]=dict(flow)
+        meta["unassigned_n"]=sum(a["normalized"][group] is None for a in audit)
+        if sum(sum(v.values()) for v in flow.values())+meta["unassigned_n"]!=len(rows):
+            raise ArithmeticError("group counts")
+    if "pair_flow" in meta and len(used)!=2*meta["pair_flow"]["complete"]:
+        raise ArithmeticError("unbalanced pairs")
     meta.update(n=len(used),decisions=Counter(x["decision"] for x in audit),group_order=order,
                 fields={},analysis_records=[a["record"] for a in used])
     if not used: meta["blockers"].append("no eligible records")
@@ -161,6 +196,11 @@ def run(plan,out):
     if not meta["blockers"]:
         try:
             arr=[vec(sets[g],y) for g in order]
+            if c.get("permutation"):
+                if len(arr)!=2: raise ValueError("permutation supports two arms")
+                from inference import randomization
+                meta["sensitivity"]=randomization(*arr,mode=="paired",c["permutation"],c.get("seed",271828))
+                meta["sensitivity"]["basis"]=c["exchangeability"]
             if mode=="groups": meta["test"]=compare(arr,order,alpha,c.get("equal_variance",False))
             if mode=="paired":
                 meta["pair_records"]=[[a["record"] for a in sets[g]] for g in order]
