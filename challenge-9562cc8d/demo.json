@@ -1,0 +1,32 @@
+{
+  "case_id": "synthetic",
+  "source": "demo.csv; SUBMISSION.md",
+  "file": "demo.csv",
+  "title": "Response by study arm",
+  "kind": "interval",
+  "group": "arm",
+  "keys": [
+    "id"
+  ],
+  "fields": [
+    "reading"
+  ],
+  "units": {
+    "reading": "mm",
+    "day": "day"
+  },
+  "labels": {
+    "reading": "Response",
+    "day": "Time"
+  },
+  "missing": {
+    "reading": [
+      "NA"
+    ]
+  },
+  "width_mm": 145,
+  "height_mm": 100,
+  "dpi": 320,
+  "error": "SD",
+  "seed": 123
+}

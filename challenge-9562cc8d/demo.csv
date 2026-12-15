@@ -1,0 +1,13 @@
+id,arm,day,reading
+01,Control,1,0
+02,Control,2,2
+03,Control,3,1
+04,Control,4,3
+05,Control,5,4
+06,Treatment,1,3
+07,Treatment,2,4
+08,Treatment,3,4
+09,Treatment,4,6
+10,Treatment,5,8
+10,Treatment,5,8
+11,Treatment,6,NA
