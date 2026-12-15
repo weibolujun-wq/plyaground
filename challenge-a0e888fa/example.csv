@@ -1,0 +1,13 @@
+site,year,metric,value,unit
+A,2023,C,0,mg/L
+ A ,2023,C,0.0,µg/mL
+B,2023,C,ND,mg/L
+C,2023,C,-999,mg/L
+D,2023,C,1e3,µg/L
+D,2023,C,2,mg/L
+E,2023,C,1500,µg/L
+F,2023,C,-2,mg/L
+G,2023,C,1,ppm
+H,2023,C,<0.1,mg/L
+I,2023,C,,mg/L
+,2023,C,1,mg/L
