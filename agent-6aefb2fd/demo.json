@@ -1,0 +1,27 @@
+{
+  "case_id": "synthetic-demo",
+  "title": "Sample response by group",
+  "plot": {"labels":{"y":"Response"},"error":"SD"},
+  "csv": "demo.csv",
+  "source": "SUBMISSION.md / illustrative dictionary",
+  "design": "groups",
+  "design_basis": "one independent observation per id, variance equality not imposed",
+  "keys": [
+    "id"
+  ],
+  "response": "y",
+  "group": "arm",
+  "order": [
+    "B",
+    "A"
+  ],
+  "units": {
+    "y": "mm"
+  },
+  "missing": {
+    "y": [
+      "NA"
+    ]
+  },
+  "alpha": 0.05
+}
