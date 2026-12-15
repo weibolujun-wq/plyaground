@@ -1,0 +1,25 @@
+{
+  "case_id": "synthetic-demo",
+  "csv": "demo.csv",
+  "source": "SUBMISSION.md / illustrative dictionary",
+  "design": "groups",
+  "design_basis": "one independent observation per id, variance equality not imposed",
+  "keys": [
+    "id"
+  ],
+  "response": "y",
+  "group": "arm",
+  "order": [
+    "B",
+    "A"
+  ],
+  "units": {
+    "y": "mm"
+  },
+  "missing": {
+    "y": [
+      "NA"
+    ]
+  },
+  "alpha": 0.05
+}
