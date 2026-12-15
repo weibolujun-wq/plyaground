@@ -1,0 +1,45 @@
+{
+  "keys": [
+    "site",
+    "year",
+    "metric"
+  ],
+  "metric": "metric",
+  "value": "value",
+  "unit": "unit",
+  "trim": [
+    "site",
+    "unit"
+  ],
+  "aliases": {
+    "unit": {
+      "μg/L": "µg/L"
+    }
+  },
+  "compare": [],
+  "rules": {
+    "C": {
+      "source": "Illustrative dictionary §C",
+      "target": "mg/L",
+      "units": {
+        "mg/L": [
+          "1",
+          "0"
+        ],
+        "µg/mL": [
+          "1",
+          "0"
+        ],
+        "µg/L": [
+          "0.001",
+          "0"
+        ]
+      },
+      "min": "0",
+      "codes": {
+        "ND": "not_detected",
+        "-999": "missing"
+      }
+    }
+  }
+}
