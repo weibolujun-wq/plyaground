@@ -1,6 +1,6 @@
 """Run python -B test_export.py -v in an environment with the listed dependencies."""
 from pathlib import Path
-import unittest,tempfile
+import unittest,tempfile,io
 from PIL import Image
 from export_artwork import run,inputs
 from preflight import read,save,inspect_file,tiff
@@ -32,7 +32,9 @@ class Checks(unittest.TestCase):
     def test_04_changed_dpi(self):
         _,im=tiff(self.p)
         p=self.d/'changed.tif'
-        im.save(p,dpi=(150,300))
+        buf=io.BytesIO()
+        im.save(buf,format='TIFF',dpi=(150,300))
+        p.write_bytes(buf.getvalue())
         self.assertFalse(inspect_file(p,self.c)['checks']['dpi']['pass'])
 
     def test_05_compression(self):
@@ -47,7 +49,9 @@ class Checks(unittest.TestCase):
 
     def test_08_blank_corrupt(self):
         p=self.d/'blank.tif'
-        Image.new('RGB',(80,80),'white').save(p,dpi=(300,300))
+        buf=io.BytesIO()
+        Image.new('RGB',(80,80),'white').save(buf,format='TIFF',dpi=(300,300))
+        p.write_bytes(buf.getvalue())
         self.assertFalse(inspect_file(p,self.c)['checks']['nonblank']['pass'])
         p.write_bytes(b'not an image')
         with self.assertRaises(Exception): inspect_file(p,self.c)

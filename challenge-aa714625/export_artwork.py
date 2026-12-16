@@ -5,6 +5,7 @@ import matplotlib as mpl
 mpl.use('Agg')
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.text import Text
+from matplotlib import font_manager
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 from matplotlib.collections import Collection
@@ -63,12 +64,25 @@ def prepare(fig,c,fmt):
             vals=[max(float(x),floor) if x>0 else 0 for x in a.get_linewidths()]
             if vals: a.set_linewidth(vals)
             widths.extend(x for x in vals if x>0)
+    def visible_text():
+        inactive=set()
+        for ax in fig.axes:
+            for axis in (ax.xaxis,ax.yaxis):
+                all_labels={t for tick in axis.majorTicks+axis.minorTicks for t in (tick.label1,tick.label2)}
+                low,high=sorted(axis.get_view_interval())
+                tol=(high-low)*1e-10
+                shown={label for tick in axis.majorTicks+axis.minorTicks
+                       if ax.get_visible() and ax.axison and axis.get_visible() and tick.get_visible()
+                       and low-tol<=tick.get_loc()<=high+tol for label in (tick.label1,tick.label2)}
+                inactive.update(all_labels-shown)
+        return [t for t in fig.findobj(Text) if t not in inactive and t.get_visible() and t.get_text().strip()
+                and (t.axes is None or t.axes.get_visible())]
     def bounds():
         can.draw()
         renderer=can.get_renderer()
         frame=fig.bbox
         bad=[]
-        for t in fig.findobj(Text):
+        for t in visible_text():
             if not t.get_visible() or not t.get_text().strip() or (t.axes and not t.axes.get_visible()): continue
             b=t.get_window_extent(renderer)
             if b.width and b.height and (b.x0<-.2 or b.y0<-.2 or b.x1>frame.width+.2 or b.y1>frame.height+.2):
@@ -84,9 +98,10 @@ def prepare(fig,c,fmt):
             b=im.get_window_extent(can.get_renderer())
             rows,cols=im.get_array().shape[:2]
             if b.width and b.height: ppi.append(min(cols*fig.dpi/abs(b.width),rows*fig.dpi/abs(b.height)))
-    texts=[t for t in fig.findobj(Text) if t.get_visible() and t.get_text().strip()]
+    texts=visible_text()
+    families=sorted({font_manager.get_font(font_manager.findfont(t.get_fontproperties())).family_name for t in texts})
     partial=sum(1 for a in fig.findobj() if a.get_visible() and isinstance(a.get_alpha(),(float,int)) and 0<a.get_alpha()<1)
-    return dpi,dict(partial_alpha=partial,min_font_size_pt=min((float(t.get_fontsize()) for t in texts),default=None),text_outside=bad,artist_min_line_pt=min(widths,default=None),source_min_ppi=min(ppi,default=None))
+    return dpi,dict(resolved_families=families,partial_alpha=partial,min_font_size_pt=min((float(t.get_fontsize()) for t in texts),default=None),text_outside=bad,artist_min_line_pt=min(widths,default=None),source_min_ppi=min(ppi,default=None))
 
 def export(fig,p,c,fmt,dpi):
     transparent=c.get('transparent',False)
@@ -101,10 +116,12 @@ def export(fig,p,c,fmt,dpi):
         comp={'lzw':'tiff_lzw','tiff_lzw':'tiff_lzw','none':'raw','raw':'raw','zip':'tiff_adobe_deflate','deflate':'tiff_adobe_deflate','packbits':'packbits','tiff_adobe_deflate':'tiff_adobe_deflate'}[str(c.get('compression','lzw')).lower()]
         with Image.open(buf) as im:
             if mode in ('RGB','L','CMYK') and im.mode=='RGBA':
-            base=Image.new('RGB',im.size,c.get('background','white'))
-            base.paste(im,mask=im.getchannel('A'))
-            im=base
-        im.convert(mode).save(p,format='TIFF',dpi=(dpi,dpi),compression=comp)
+                base=Image.new('RGB',im.size,c.get('background','white'))
+                base.paste(im,mask=im.getchannel('A'))
+                im=base
+            encoded=io.BytesIO()
+            im.convert(mode).save(encoded,format='TIFF',dpi=(dpi,dpi),compression=comp)
+        p.write_bytes(encoded.getvalue())
     else:
         fig.savefig(p,format=fmt.lower(),**opts)
 

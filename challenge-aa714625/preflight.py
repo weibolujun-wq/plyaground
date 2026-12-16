@@ -23,7 +23,7 @@ def canonical(v):
             'TIFF_ADOBE_DEFLATE':'DEFLATE','GREY':'L','GRAY':'L','GRAYSCALE':'L','GREYSCALE':'L'}.get(s,s)
 
 def tiff(p):
-    with Image.open(p) as im:
+    with Image.open(io.BytesIO(p.read_bytes())) as im:
         im.load()
         tags=im.tag_v2
         scale={2:1,3:2.54}.get(tags.get(296))
@@ -35,6 +35,10 @@ def tiff(p):
                     transparent='A' in im.getbands() and im.getchannel('A').getextrema()[0]<255,
                     photometric=tags.get(262),samples_per_pixel=tags.get(277),resolution_unit=tags.get(296),
                     bits_per_sample=list(tags.get(258,[])),pages=im.n_frames),im.copy()
+
+def paint_mode(rgb,cmyk,gray):
+    if rgb and cmyk: return 'mixed'
+    return 'CMYK' if cmyk else 'RGB' if rgb else 'L' if gray else None
 
 def pdf(p):
     try:
@@ -50,13 +54,19 @@ def pdf(p):
         fonts=page.get_fonts(full=True)
         pix=page.get_pixmap(matrix=fitz.Matrix(2,2),alpha=False)
         image=Image.frombytes('RGB',(pix.width,pix.height),pix.samples)
-        pp=[min(i['width']*72/b.width,i['height']*72/b.height) for i in page.get_image_info()
-            for b in [fitz.Rect(i['bbox'])] if b.width and b.height]
+        infos=page.get_image_info()
+        pp=[min(i['width']*72/w,i['height']*72/h) for i in infos
+            for w,h in [(math.hypot(*i['transform'][:2]),math.hypot(*i['transform'][2:4]))] if w and h]
+        colors={len(a[k]) for a in draws for k in ('color','fill') if a.get(k)}
+        colors.update(i.get('colorspace') for i in infos)
+        colors.update(len(t['color']) for t in page.get_texttrace() if isinstance(t.get('color'),tuple))
         alpha=any(a.get(k,1) is not None and a.get(k,1)<1 for a in draws for k in ('stroke_opacity','fill_opacity'))
         alpha=alpha or any(i[1] for i in page.get_images())
         return dict(format='PDF',pages=len(doc),width_mm=page.rect.width*25.4/72,height_mm=page.rect.height*25.4/72,
-          vector=bool(draws),paths=len(draws),min_line_width_pt=min(lines,default=None),
-          images=len(pp),image_ppi=pp,transparent=alpha,fonts=[i[3] for i in fonts],
+          vector=any(a.get('color') or any(i[0]!='re' for i in a['items']) for a in draws),
+          paths=len(draws),min_line_width_pt=min(lines,default=None),
+          color_mode=paint_mode(3 in colors,4 in colors,1 in colors),
+          images=len(infos),image_ppi=pp,transparent=alpha,fonts=[i[3] for i in fonts],
           font_types=[i[2] for i in fonts],fonts_embedded=bool(fonts) and all(i[0] and doc.extract_font(i[0])[3] for i in fonts),
           text=page.get_text(),renderer='MuPDF'),image
 
@@ -76,11 +86,31 @@ def pdf_alt(p):
     width=1
     paths=0
     alpha=False
+    matrix=(1,0,0,1)
+    ppi=[]
+    paints=set()
+    image_spaces=set()
+    curves=False
     for args,op in ops:
-        if op==b'q': stack.append(width)
-        if op==b'Q': width=stack.pop()
+        if op==b'q': stack.append((width,matrix))
+        if op==b'Q': width,matrix=stack.pop()
+        if op==b'cm':
+            a,b,c,d=matrix
+            e,f,g,h=map(float,args[:4])
+            matrix=(a*e+c*f,b*e+d*f,a*g+c*h,b*g+d*h)
+        if op==b'Do':
+            obj=res['/XObject'][args[0]]
+            if obj['/Subtype']=='/Image':
+                w,h=math.hypot(*matrix[:2]),math.hypot(*matrix[2:])
+                if w and h: ppi.append(min(72*int(obj['/Width'])/w,72*int(obj['/Height'])/h))
+                space=obj.get('/ColorSpace')
+                if isinstance(space,list) and space[0]=='/Indexed': space=space[1]
+                image_spaces.add(str(space))
+        paints.add(op)
+        if op in (b'l',b'c',b'y',b'v'): curves=True
         if op==b'w': width=float(args[0])
-        if op in (b'S',b's',b'B',b'B*',b'b',b'b*'): widths.append(width)
+        if op in (b'S',b's',b'B',b'B*',b'b',b'b*'):
+            widths.append(width*min(math.hypot(*matrix[:2]),math.hypot(*matrix[2:])))
         if op in (b'm',b're'): paths+=1
         if op==b'gs':
             gs=res['/ExtGState'][args[0]]
@@ -89,8 +119,14 @@ def pdf_alt(p):
     alpha|=any('/SMask' in x for x in images)
     with pdfium.PdfDocument(p.read_bytes()) as pdfdoc:
         img=pdfdoc[0].render(scale=2).to_pil().copy()
-    return dict(format='PDF',pages=len(doc.pages),width_mm=float(page.cropbox.width)*25.4/72,
-        height_mm=float(page.cropbox.height)*25.4/72,vector=bool(paths),paths=paths,
+    color=paint_mode(bool(paints & {b'rg',b'RG'}) or '/DeviceRGB' in image_spaces,
+                     bool(paints & {b'k',b'K'}) or '/DeviceCMYK' in image_spaces,
+                     bool(paints & {b'g',b'G'}) or '/DeviceGray' in image_spaces)
+    dims=[float(page.cropbox.width),float(page.cropbox.height)]
+    if page.rotation%180: dims.reverse()
+    return dict(format='PDF',pages=len(doc.pages),width_mm=dims[0]*25.4/72,
+        height_mm=dims[1]*25.4/72,vector=bool(widths or (curves and paths>1)),paths=paths,
+        image_ppi=ppi,color_mode=color,
         fonts=[str(x['/BaseFont']) for x in fonts],font_types=[str(x['/Subtype']) for x in desc],
         fonts_embedded=bool(desc) and all(embedded(x) for x in desc),min_line_width_pt=min(widths,default=None),
         text=page.extract_text(),images=len(images),transparent=alpha,renderer='PDFium'),img
@@ -106,7 +142,7 @@ def eps(p):
     body=s.split('%%EndProlog')[-1]
     widths=[float(t) for t in re.findall(r'^([\d.]+) setlinewidth',body,re.M)]
     names=re.findall(r'^/(\S+) [\d.]+ selectfont',body,re.M)
-    defined=re.findall(r'^/FontName /(\S+)',s,re.M)
+    defined=re.findall(r'^\s*/FontName\s+/(\S+)',s,re.M)
     gs=next((shutil.which(k) for k in ['gs','gswin64c','gswin32c'] if shutil.which(k)),None)
     with tempfile.TemporaryDirectory() as d:
         out=Path(d)/'render.png'
@@ -119,7 +155,8 @@ def eps(p):
         bbox=box,integer_bbox=bbox('BoundingBox'),fonts=names,font_types=re.findall(r'/FontType\s+(\d+)',s),
         fonts_embedded=bool(names) and set(names)<=set(defined) and ('/sfnts' in s or '/CharStrings' in s),
         min_line_width_pt=min(widths,default=None),vector=bool(re.search(r'\b(?:lineto|curveto|l|c)\b',body)),
-        images=body.count('colorimage'),transparent=False,renderer='Ghostscript' if gs else 'Ghostscript WASM'),img
+        color_mode=paint_mode('setrgbcolor' in body or 'colorimage' in body,'setcmykcolor' in body,'setgray' in body),
+        images=len(re.findall(r'\b(?:colorimage|image|imagemask)\b',body)),transparent=False,renderer='Ghostscript' if gs else 'Ghostscript WASM'),img
 
 def inspect_file(p,c,source=None):
     sig=p.read_bytes()[:12]
@@ -173,8 +210,16 @@ def inspect_file(p,c,source=None):
             if source and source['source_min_ppi'] is not None:
                 v=(v or [])+[source['source_min_ppi']]
             ok=bool(v) and min(v)>=float(r)-.01
+        elif k=='forbid_type3':
+            types=m.get('font_types')
+            v=not any(str(t).strip('/').lower() in ('3','type3') for t in types) if types else None
+            ok=v is not None and (not r or v)
+        elif k=='allow_raster':
+            v=m['images']>0 if 'images' in m else m['format']=='TIFF'
+            ok=bool(r) or not v
         elif k=='font_family':
             v=m.get('fonts',[])
+            if source and m['format']=='TIFF': v=source['resolved_families']
             ok=bool(v) and all(str(r).lower().replace(' ','') in f.lower().replace(' ','') for f in v)
         elif k=='required_text':
             v=m.get('text')
@@ -185,7 +230,7 @@ def inspect_file(p,c,source=None):
         elif k in m: ok=v==r
         add(key,r,v,ok)
     if source:
-        for k in ('min_font_size_pt','min_line_width_pt','min_linewidth_pt'):
+        for k in ('min_font_size_pt','min_line_width_pt','min_linewidth_pt','font_family'):
             if k in checks and (k=='min_font_size_pt' or m['format']=='TIFF'):
                 checks[k]['basis']='artist before rasterization; not a file property'
         if source.get('partial_alpha') and m['format']=='EPS':

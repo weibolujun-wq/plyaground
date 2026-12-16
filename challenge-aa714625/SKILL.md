@@ -22,6 +22,8 @@ python3 "$S/export_artwork.py" /app/work/requirements.json /app/work/plot.py /ap
 
 基础配置见 example.json。支持 width_mm、height_mm、dpi、color_mode、compression、min_line_width_pt、min_font_size_pt、max_file_size_bytes、max_file_size_mb、transparent、fonts_embedded、font_family、vector、required_text 数组、min_image_dpi、tolerance_mm。allow_layout 允许必要时调整布局，allow_bleed 仅用于明确规定出血的图。未指定一边尺寸则按原比例计算。嵌套或复合规则需展开后按工单还原，未知硬性指标默认失败。
 
+若配置写作 forbid_type3，measured 表示文件字体均非 Type 3。allow_raster 的 measured 表示实际含有位图，禁止时须为 false。color_mode 对 PDF/EPS 只筛查绘图操作和常见图像色彩空间，不能替代 ICC 检验。区分背景透明、允许透明和实际使用了透明三种语义。transparent 默认比较是否实际使用透明。若仅规定允许，另建“允许值或未使用”的判据。对 min_image_dpi 同时报告嵌图占位分辨率和可取得的原始采样率。
+
 ## 导出与复核
 
 1. 固定成品画布，英寸等于毫米除以 25.4，栅格宽高分别取英寸乘目标 dpi 的最近整数。禁用自动紧裁切，给标题、负号、上下标、色条和图外图例留白。先调整边距、图例锚点和间距，再处理字号。保持数据、科学标注和相对图层不变。先查看字体实际路径和字形覆盖。缺字警告必须排查，不能移除特殊符号。
@@ -29,6 +31,8 @@ python3 "$S/export_artwork.py" /app/work/requirements.json /app/work/plot.py /ap
 3. PDF 优先保留可搜索文字和矢量路径，使用 TrueType 嵌入，核对 MediaBox、CropBox、旋转、实际显示页数、字体文件流、字体子集、图像矩阵及有效分辨率。若有要求，排查 Type 3 和透明软遮罩。内嵌图按原像素除以最终占用英寸计算 ppi。纯矢量没有统一 dpi，不填写虚构数值。对 pypdf 备用路径需在有变换、表单对象或透明组时补查递归资源及矩阵。仅有矢量背景不能证明主要数据曲线是矢量。
 4. EPS 检查 EPSF、BoundingBox 与 HiResBoundingBox 的端点差，换算每英寸 72 点，核对具体字体定义、线宽操作符及图像命令。必须实际渲染。EPS 不支持常规透明混合，发现半透明图层时先按背景合成必要局部并保护其余矢量文字，重新比对叠加区域。不能忽略 Matplotlib 的透明度丢失提示。
 5. 线宽预检要区分栅格和矢量。TIFF 无独立线宽属性，脚本提供绘制前 artist 证据，若要求成品实测，再在文件中取多处无遮挡线段的垂直灰度剖面，扣背景按覆盖率求有效像素宽，乘 72/dpi，注明取样位置和不确定度。矢量检查还应计入变换矩阵、描边类型、零宽发丝线、刻度、图例、误差棒和 marker。不能把绘制前值伪称成品测量值。
+
+6. 对 EPS 的半透明图例框、网格和色块，先确定其下层是否确为纯色。纯色背景可逐通道用 α × 前景 + (1 − α) × 背景计算不透明等效色。若底层含曲线或其他图元，此方法会遮挡内容。仅在允许位图时以目标分辨率合成相交区域，保留文字和其余曲线为矢量，再检查覆盖区和边缘。要求纯矢量且不能等效分区时如实报告冲突。
 
 ## 验收与返工
 
