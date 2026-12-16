@@ -77,6 +77,20 @@ def build(source,plate,ledger,plan):
             require(source.crop(b).tobytes()!=plate.crop(b).tobytes(),'unchanged erase region')
     require(not ImageChops.multiply(locked,erase).getbbox(),'erase overlaps protected area')
     out=Image.composite(plate,source,erase)
+    # Optional color calibration for verified uniform panels only.
+    for label in labels:
+        if 'flat_rgb' not in label: continue
+        rgb=ImageColor.getrgb(label['flat_rgb'])
+        require(len(rgb)==3,'opaque flat background required')
+        for b in label['erase']:
+            x,y,r,t=b
+            strips=[(x-1,y-1,r+1,y),(x-1,t,r+1,t+1),(x-1,y,x,t),(r,y,r+1,t)]
+            for strip in strips:
+                extrema=source.crop(rect(strip)).getextrema()
+                require(all(lo==hi==v for (lo,hi),v in zip(extrema,(*rgb,255))),'nonuniform source rim')
+            extrema=plate.crop(b).getextrema()
+            require(extrema[3]==(255,255) and all(v-8<=lo<=hi<=v+8 for (lo,hi),v in zip(extrema,rgb)),'plate has texture or old ink')
+            out.paste((*rgb,255),b)
     def options(a):
         key=a['id']
         cfg=config[key]
