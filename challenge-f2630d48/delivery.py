@@ -46,6 +46,31 @@ def validate(case,doc,root,files):
         spec={"required":spec}
     if isinstance(spec,dict) and any(k in spec for k in ("required","properties","type")):
         walk(spec,doc,"$")
+    elif isinstance(spec,dict) and spec and all(isinstance(v,dict) and v.get('type')=='path' for v in spec.values()):
+        files=list(files)
+        for k,rule in spec.items():
+            if not rule.get('required') and k not in doc: continue
+            require(k in doc and isinstance(doc[k],str) and doc[k]==rule['value'],'wrong path for '+k)
+            files.append(doc[k])
+            if doc[k].endswith('.json'):
+                path=root/doc[k]
+                require(not path.is_symlink() and path.resolve().is_relative_to(root.resolve()),'unsafe JSON path')
+                require(strict(path.read_bytes()),'empty JSON')
+        if 'figure' in doc and doc['figure'].endswith('.png'):
+            from PIL import Image
+            img=root/doc['figure']
+            require(not img.is_symlink() and img.resolve().is_relative_to(root.resolve()),'unsafe image path')
+            with Image.open(img) as im:
+                require(im.format=='PNG','expected PNG')
+                im.load()
+            if 'labels_check' in spec:
+                import hashlib
+                evidence=strict((root/doc['labels_check']).read_bytes())
+                if isinstance(evidence,dict) and 'outside_changed_pixels' in evidence:
+                    require(evidence.get('figure')==hashlib.sha256(img.read_bytes()).hexdigest(),'image digest mismatch')
+                    require(evidence['outside_changed_pixels']==0,'outside changes')
+                    if evidence.get('visual_check')!='passed' or any(x.get('visual_check')!='passed' for x in evidence.get('checks',[])):
+                        warnings.add('visual label review pending')
     else: warnings.add("Map original output_contract manually and check every field")
     root=root.resolve()
     if not files: warnings.add("No artifact paths supplied; check required files manually")

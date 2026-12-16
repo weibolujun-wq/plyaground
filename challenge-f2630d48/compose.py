@@ -129,6 +129,12 @@ def build(source,plate,ledger,plan):
     def place(i):
         nonlocal steps
         if i==len(labels): return True
+        a=labels[i]
+        if a.get('action')=='delete':
+            require(a.get('erase') and a.get('old','').strip() and a.get('basis','').strip()
+                    and not a.get('text') and config[a['id']]=={},'deletion requires explicit old text, basis and empty layout')
+            return place(i+1)
+        require(a.get('action','replace')=='replace','unknown operation')
         for trial in options(labels[i]):
             steps+=1
             require(steps<=3000,'search limit: narrow candidate areas')
@@ -172,8 +178,18 @@ def run(source,plate,ledger,plan,dest):
         require(saved.tobytes()==img.tobytes(),'PNG round trip')
         evidence=dict(lines=audit,source=digest(source),plate=digest(plate),ledger=digest(ledger),
                       plan=digest(plan),figure=digest(d/'figure.png'),outside_changed_pixels=0,
-                      fonts={k:digest(k) for v in layout['layout'].values() for k in v['fonts']},
+                      fonts={k:digest(k) for v in layout['layout'].values() for k in v.get('fonts',[])},
                       visual_check='pending',model_reference=layout.get('model_reference'))
-        (d/'labels.json').write_text(json.dumps(evidence,ensure_ascii=False,indent=2),encoding='utf8')
+        evidence['checks']=[]
+        for a in spec['labels']:
+            delete=a.get('action')=='delete'
+            lines=[x for x in audit if x['id']==a['id']]
+            expected={} if delete else {k:a['text'][k] for k in spec['languages']}
+            actual={k:''.join(x['text'] for x in lines if x['lang']==k) for k in expected}
+            require(actual==expected and (not delete or not lines),'placement mismatch')
+            evidence['checks'].append(dict(id=a['id'],old=a.get('old'),basis=a.get('basis'),
+                action=a.get('action','replace'),erase=a['erase'],expected=expected,
+                typeset=actual,visual_check='pending'))
+        (d/'labels_check.json').write_text(json.dumps(evidence,ensure_ascii=False,indent=2),encoding='utf8')
         d.rename(dest)
 if __name__=='__main__': run(*sys.argv[1:])
