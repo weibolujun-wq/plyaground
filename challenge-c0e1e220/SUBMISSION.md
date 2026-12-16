@@ -1,4 +1,4 @@
-# 统计分析与结果解读 1.1.0
+# 统计分析与结果解读 1.2.0
 
 ## 好任务
 
@@ -14,6 +14,7 @@ Agent 加载 SKILL.md。使用 Python 3.10+ 和 NumPy 1.24+，SQLite 为 Python 
 
 ```sh
 python3 -B test_skill.py -v
+python3 -B workflow.py demo.json demo-audited
 python3 -B analyse.py demo.json demo-run
 python3 -B audit_check.py demo-run demo.csv
 ```
@@ -21,6 +22,21 @@ python3 -B audit_check.py demo-run demo.csv
 示例输出节选（仅演示）：10 行，1 条重复、1 条缺失，8 条纳入。B 与 A 各 4 条，均值 4.5 和 2.5 mm。均值差 2.00 mm，95% CI [−0.234, 4.234] mm，Welch t(6)=2.191，双侧 p=0.07099，Hedges g=1.346。区间覆盖微小负差及较大正差，证据不足以认定有差异或两组等效。小样本使估计不稳定。
 
 ### 自定义计划
+
+建议入口为 workflow.py。它调用 analyse.py 后交由 audit_check.py 复算，生成英文 summary.md 和 review.json。后两条旧命令仍可分步排查。示例的主效应从 analysis.json 的 test.pairs[0].estimate 读取，报告还应交代设计依据、缺失机制、实际重要性与局限。工作目录必须为新路径。
+
+若要适配具体契约，追加 `--case /input/case.json --template mapping.json`。模板保留契约所需的键、嵌套对象及数组。示意映射如下，字段名仅用于解释接口。
+
+```json
+{
+  "case_id": {"$from":["case_id"]},
+  "estimate": {"$from":["analysis","test","pairs",0,"estimate"]},
+  "audit_note": {"$from":["audit"]},
+  "interpretation_lines": {"$from":["summary"]}
+}
+```
+
+引用路径由键和从 0 开始的数组下标组成，原数值类型不变。不填模板时仅生成证据。模板引用失效、违反已支持的结构约束或分析受阻时不输出成功草稿。delivery.py 支持常见类型、必填、长度、数值边界和额外字段限制。复杂约束、文件内容、领域结论和全文契约由 Agent 另核。脚本会保留计划、代码、输入摘要和哈希，重跑时应保留原 CSV、数据库和模板。
 
 相对路径按计划所在文件夹解析。示例 JSON 给出最少的分组调用字段。每个分析单独配置并保留原计划，避免后一次覆盖前一次。
 
@@ -45,6 +61,10 @@ audit.json 存原值、规范值、决定和问题标记。eligible.csv 是该�
 inference.py 用样本方差与 Welch–Satterthwaite 公式，F 右尾由正则不完全 beta 连分式求值，t 临界值通过 F(1,df) 二分求逆。Brown–Forsythe 对中位数绝对离差做经典单因素 ANOVA，退化时留空。g 采用合并 SD 标准化 d 与精确 gamma 小样本修正，异方差时优先解释原单位差。配对 dz 用差值样本 SD。η² 为描述性组间平方和比例。回归用伪逆，检查秩，HC3 按残差除以 1−杠杆值修正。uncertainty.py 输出效应量边际区间。极端尾部、常量、强影响点、小样本和重尾需要额外复核。复杂设计、数据库清洗、作图及文字契约由 Agent 根据 SKILL.md 编写适配代码。delivery.py 复用前一项公开作品的结构检查器，不含前题数据。
 
 ## 好效果
+
+1.2.0 在原 25 项测试上增加 10 项，35 项全部通过。新检查包括数值编号 0、组别顺序缺失或反转、编号类型不符、模板路径失效、字段越界、多余键、效应量及总体检验遭篡改、前导零丢失和分组回归误用。未指定顺序时暂停推断。只改哈希不能让错误的 F、自由度、η²、d、g 或同时区间通过复算。
+
+另在本地使用 scikit-learn 1.7.2 的 load_iris 与 load_wine，按类别比较萼片长度和 proline，只检验计算一致性。CSV 与逆序 SQLite 表分别匹配 150 和 178 行，Welch 总体 F 分别为 138.908285 和 153.840757，F 与 p 均和 SciPy 1.16.3 的 f_oneway(equal_var=False) 在相对误差 1e−9 内一致。两表各移除一行后均停止推断。另用固定种子 145 的 1030 行、8 个自变量模拟回归，复核含截距的 9 个系数和 R²。未使用官方案例或官方基线。以上检验不能用于估计比赛分数。
 
 1.1.0 新增 7 组反例，累计 25 项测试。新检查覆盖配置错误、数据库字段碰撞、配对分母、常量浮点误差、置换、共线性和输出复算。演示数据在另行假定标签可交换时有 70 种分组。另用人为改错的均值差、自由度、原始 p、校正 p 和区间验证，即使重建哈希也能逐项识别。复核适用范围见 SKILL.md。所有数字仅为本地合成测试结果。
 

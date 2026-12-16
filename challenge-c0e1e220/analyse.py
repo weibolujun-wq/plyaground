@@ -5,6 +5,7 @@ from pathlib import Path
 from decimal import Decimal as D,InvalidOperation
 import numpy as np
 from inference import describe,compare,linear,paired,stats
+from delivery import strict
 
 def digest(p): return hashlib.sha256(p.read_bytes()).hexdigest()
 def save(path,x):
@@ -69,7 +70,7 @@ def reconcile(rows,other,mapping,nums,c):
                 csv_n=len(rows),sqlite_n=len(other),csv_only=diff(a-b),sqlite_only=diff(b-a))
 
 def run(plan,out):
-    c=json.loads(plan.read_bytes()); base=plan.parent
+    c=strict(plan.read_bytes()); base=plan.parent
     if not isinstance(c.get("equal_variance",False),bool): raise ValueError("equal_variance must be boolean")
     path=base/c["csv"]; h,rows=read(path,c)
     y=c["response"]; xs=c.get("predictors",[]); group=c.get("group")
@@ -96,7 +97,8 @@ def run(plan,out):
         raise ValueError("column mapping")
     alpha=c.get("alpha",.05)
     if not 0<alpha<1: raise ValueError("alpha")
-    if not c.get("case_id") or not c.get("source"): raise ValueError("case_id and dictionary location required")
+    if c.get("case_id") in (None,"") or isinstance(c.get("case_id"),bool) or not c.get("source"):
+        raise ValueError("case_id and dictionary location required")
     meta=dict(case_id=c["case_id"],source=c["source"],columns=h,units=c["units"],sha256=digest(path),
               plan_sha256=digest(plan),python=platform.python_version(),numpy=np.__version__,sqlite=sqlite3.sqlite_version,
               scipy_available=stats is not None,alpha=alpha,raw_n=len(rows),warnings=[],blockers=[],status="partial")
@@ -156,7 +158,13 @@ def run(plan,out):
     sets=defaultdict(list)
     for a in audit:
         if a["decision"]=="use": sets[a["normalized"][group] if group else "all"].append(a)
-    order=c.get("order",list(sets))
+    order=c.get("order",sorted(sets))
+    if mode in ("groups","paired") and "order" not in c:
+        meta["blockers"].append("specify order explicitly to fix contrast direction")
+    if mode=="linear" and group:
+        meta["blockers"].append("group is not an adjustment term: encode factors or fit per stratum")
+    if not isinstance(order,list) or not all(isinstance(x,str) for x in order):
+        raise ValueError("order must be a list of string labels")
     if len(order)!=len(set(order)) or set(order)!=set(sets):
         meta["blockers"].append("missing or unexpected groups");order=list(sets)
     if mode=="paired" and len(order)==2:
@@ -219,7 +227,7 @@ def run(plan,out):
     save(out/"analysis.json",meta)
     if len(read(out/"eligible.csv",{})[1])!=len(used) or len(rows)!=sum(meta["decisions"].values()):
         raise ArithmeticError("denominator mismatch")
-    for p in (plan,Path(__file__),Path(__file__).with_name("inference.py"),Path(__file__).with_name("uncertainty.py")):
+    for p in (plan,Path(__file__),Path(__file__).with_name("inference.py"),Path(__file__).with_name("uncertainty.py"),Path(__file__).with_name("delivery.py"),Path(__file__).with_name("audit_check.py")):
         shutil.copyfile(p,out/("plan.json" if p==plan else p.name))
     save(out/"hashes.json",{p.name:digest(p) for p in out.iterdir()})
     return meta

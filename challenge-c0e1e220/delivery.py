@@ -23,7 +23,7 @@ def validate(case,doc,root,files):
         if not isinstance(schema,dict):
             warnings.add(path+": review prose or unsupported constraints")
             return
-        for k in set(schema)-{"properties","required","type","enum","items","minItems","maxItems","title","description","const"}:
+        for k in set(schema)-{"properties","required","type","enum","items","minItems","maxItems","title","description","const","additionalProperties","minimum","maximum","minLength","maxLength"}:
             warnings.add(path+": manual review "+k)
         if "type" in schema:
             names=schema["type"]
@@ -33,7 +33,15 @@ def validate(case,doc,root,files):
             require(set(allowed).intersection(kinds[type(v)]),path+" wrong type")
         for key,choices in [("enum",schema.get("enum",[])),("const",[schema.get("const")])]:
             if key in schema: require(any(type(x) is type(v) and x==v for x in choices),path+" "+key)
+        if type(v) in (float,int):
+            require(schema.get("minimum",-math.inf)<=v<=schema.get("maximum",math.inf),path+" bounds")
+        if isinstance(v,str):
+            require(schema.get("minLength",0)<=len(v)<=schema.get("maxLength",math.inf),path+" string length")
         if isinstance(v,dict):
+            extra=schema.get("additionalProperties",True)
+            for k in set(v)-set(schema.get("properties",{})):
+                require(extra is not False,path+" unexpected "+k)
+                if isinstance(extra,dict): walk(extra,v[k],path+"."+k)
             for name in schema.get("required",[]): require(name in v,path+" missing "+name)
             for k,sub in schema.get("properties",{}).items():
                 if k in v: walk(sub,v[k],path+"."+k)

@@ -23,7 +23,7 @@ def verify(out,source):
     def sha(p): return hashlib.sha256(p.read_bytes()).hexdigest()
     def load(name): return strict((out/name).read_bytes())
     manifest=load("hashes.json")
-    expected={"analysis.json","audit.json","eligible.csv","plan.json","analyse.py","inference.py","uncertainty.py"}
+    expected={"analysis.json","audit.json","eligible.csv","plan.json","analyse.py","inference.py","uncertainty.py","delivery.py","audit_check.py"}
     check(expected==set(manifest),"manifest")
     for name in expected: check(sha(out/name)==manifest[name],name)
     s=load("analysis.json");plan=load("plan.json");audit=load("audit.json")
@@ -51,7 +51,10 @@ def verify(out,source):
         for k in [y]+xs:
             same(float(r[k]),value(a,k),"eligible cell")
             same(a["normalized"][k],value(a,k),"normalized value")
-        if g: check(r[g]==a["normalized"][g],"group label")
+        for name in set(plan.get("keys",[])+([g] if g else [])):
+            v=a["raw"][name].strip()
+            expected=plan.get("aliases",{}).get(name,{}).get(v,v)
+            check(r[name]==a["normalized"][name]==expected,"group or identity changed")
     arrays=[]
     for label in order:
         part=[a for a in kept if not g or a["normalized"][g]==label]
@@ -69,6 +72,26 @@ def verify(out,source):
         return "partial: checked provenance and descriptive counts only"
     check(not s["blockers"],"unexpected blockers")
     if mode=="groups":
+        check(order==plan["order"],"group order")
+        sizes=list(map(len,arrays))
+        means=list(map(statistics.fmean,arrays))
+        n=sum(sizes); k=len(order)
+        grand=statistics.fmean(x for arr in arrays for x in arr)
+        between=sum(i*(x-grand)**2 for i,x in zip(sizes,means))
+        within=sum((len(a)-1)*statistics.variance(a) for a in arrays)
+        same(s["test"]["descriptive_eta2"],between/(between+within),"eta2")
+        if plan.get("equal_variance"):
+            df2=n-k
+            F=between/(k-1)/(within/df2)
+        else:
+            weights=[len(a)/statistics.variance(a) for a in arrays]
+            total=sum(weights)
+            center=sum(w*x for w,x in zip(weights,means))/total
+            q=sum((1-w/total)**2/(i-1) for w,i in zip(weights,sizes))
+            df2=(k*k-1)/(3*q)
+            F=sum(w*(m-center)**2 for w,m in zip(weights,means))/(k-1)/(1+2*(k-2)*q/(k*k-1))
+        for key,val in dict(F=F,df1=k-1,df2=df2,p=sf(F,k-1,df2)).items():
+            same(s["test"]["omnibus"][key],val,"omnibus "+key)
         pairs=s["test"]["pairs"];comb=list(combinations(range(len(order)),2))
         check(len(comb)==len(pairs),"contrast count")
         for row,(i,j) in zip(pairs,comb):
@@ -80,11 +103,19 @@ def verify(out,source):
                 df=n+m-2
                 se=math.sqrt(((n-1)*n*u+(m-1)*m*v)/df*(1/n+1/m))
             test_mean(row,statistics.fmean(a)-statistics.fmean(b),se,df,alpha)
+            nu=n+m-2
+            d=(statistics.fmean(a)-statistics.fmean(b))/math.sqrt(((n-1)*n*u+(m-1)*m*v)/nu)
+            same(row["cohen_d"],d,"Cohen d")
+            same(row["hedges_g"],d*math.exp(math.lgamma(nu/2)-math.lgamma((nu-1)/2))/math.sqrt(nu/2),"Hedges g")
+            radius=critical(df,alpha/len(comb))*se
+            for endpoint,sign in zip(row["simultaneous_bonferroni_ci"],(-1,1)):
+                same(endpoint,row["estimate"]+sign*radius,"simultaneous CI")
         high=0
         for i,row in enumerate(sorted(pairs,key=lambda x:x["p"])):
             high=min(1,max(high,(len(pairs)-i)*row["p"]))
             same(row["p_holm"],high,"Holm")
     if mode=="paired":
+        check(order==plan["order"],"paired order")
         first,second=s["pair_records"]; d=[]
         check(sorted(first+second)==s["analysis_records"] and len(first)==len(second),"paired IDs")
         for i,j in zip(first,second):
@@ -93,6 +124,7 @@ def verify(out,source):
             check(all(a["normalized"][k]==b["normalized"][k] for k in plan["keys"] if k!=g),"pair identity")
             d.append(value(a,y)-value(b,y))
         test_mean(s["test"]["test"],statistics.fmean(d),statistics.stdev(d)/math.sqrt(len(d)),len(d)-1,alpha)
+        same(s["test"]["dz"],statistics.fmean(d)/statistics.stdev(d),"paired effect")
     if mode=="linear":
         X=np.array([[1.]+[value(a,k) for k in xs] for a in kept]);Y=np.array([value(a,y) for a in kept])
         b=np.linalg.lstsq(X,Y,rcond=None)[0]

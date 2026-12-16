@@ -195,4 +195,82 @@ class Test(unittest.TestCase):
         with self.assertRaises(sqlite3.Error): database(ROOT/"absent-file.db")
     def test_bad_pair(self):
         with self.assertRaises(ValueError): self.trial(design="paired")
+class Revision(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base=Path(tmp.name)
+        self.c=json.loads((ROOT/"demo.json").read_bytes())
+        self.csv=self.base/"demo.csv"
+        self.csv.write_bytes((ROOT/"demo.csv").read_bytes())
+        self.spec={"case_id":self.c["case_id"],"output_contract":{"type":"object","required":["case_id","delta","p"],
+            "properties":{"case_id":{},"delta":{"type":"number"},"p":{"type":"number","minimum":0,"maximum":1}},
+            "additionalProperties":False}}
+        self.mapping={"case_id":{"$from":["case_id"]},"delta":{"$from":["analysis","test","pairs",0,"estimate"]},
+                      "p":{"$from":["analysis","test","pairs",0,"p_holm"]}}
+        self.out=self.base/"run"
+    def call(self):
+        from workflow import workflow
+        files=[self.base/k for k in ("plan.json","case.json","mapping.json")]
+        for p,v in zip(files,[self.c,self.spec,self.mapping]): p.write_text(json.dumps(v),encoding="utf8")
+        return workflow(files[0],self.out,*files[1:])
+    def test_01_zero_id(self):
+        self.spec["case_id"]=self.c["case_id"]=0
+        self.assertTrue(self.call()["result_written"])
+        result=json.loads((self.out/"result.json").read_bytes())
+        self.assertEqual(result["case_id"],0)
+        self.assertAlmostEqual(result["delta"],2.)
+        self.assertAlmostEqual(result["p"],.0709876543,places=5)
+    def test_02_missing_order(self):
+        del self.c["order"]
+        self.assertEqual(self.call()["status"],"partial")
+        self.assertFalse((self.out/"result.json").exists())
+    def test_03_id_type(self):
+        self.spec["case_id"]="0";self.c["case_id"]=0
+        with self.assertRaises(ValueError): self.call()
+    def test_04_bad_pointer(self):
+        self.mapping["delta"]["$from"][-2]=12
+        self.assertIn("mapping_error",self.call())
+        self.assertTrue((self.out/"analysis.json").exists())
+        self.assertFalse((self.out/"result.json").exists())
+    def test_05_out_of_bounds(self):
+        self.mapping["p"]=1.01
+        self.assertIn("bounds",self.call()["mapping_error"])
+    def test_06_extra(self):
+        self.mapping["wrong"]=True
+        self.assertIn("unexpected",self.call()["mapping_error"])
+    def test_07_direction(self):
+        self.c["order"].reverse()
+        self.call()
+        self.assertAlmostEqual(json.loads((self.out/"result.json").read_bytes())["delta"],-2.)
+        with self.assertRaises(FileExistsError): self.call()
+    def test_08_tamper(self):
+        from audit_check import verify
+        self.call()
+        p=self.out/"analysis.json"
+        original=p.read_bytes()
+        for field in ["hedges_g","cohen_d","F","df2","descriptive_eta2","simultaneous_bonferroni_ci"]:
+            t=json.loads(original)
+            test=t["test"]
+            obj=test if field in test else test["omnibus"] if field in test["omnibus"] else test["pairs"][0]
+            obj[field]=[88,99] if field.endswith("ci") else 998
+            p.write_text(json.dumps(t))
+            h=self.out/"hashes.json"
+            manifest=json.loads(h.read_bytes());manifest[p.name]=digest(p)
+            h.write_text(json.dumps(manifest))
+            with self.assertRaises(ValueError): verify(self.out,self.csv)
+    def test_09_id_damage(self):
+        from audit_check import verify
+        self.call()
+        p=self.out/"eligible.csv"
+        p.write_text(p.read_text().replace("01,A","1,A"))
+        h=self.out/"hashes.json"
+        m=json.loads(h.read_bytes());m[p.name]=digest(p);h.write_text(json.dumps(m))
+        with self.assertRaises(ValueError): verify(self.out,self.csv)
+    def test_10_no_silent_pooling(self):
+        self.c.update(design="linear",keys=[],predictors=["id"],units={"id":"1","y":"mm"})
+        self.assertEqual(self.call()["status"],"partial")
+        s=json.loads((self.out/"analysis.json").read_bytes())
+        self.assertIn("encode factors",s["blockers"][0])
+
 if __name__=="__main__": unittest.main()
