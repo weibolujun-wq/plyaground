@@ -1,0 +1,140 @@
+{
+  "case_id": "illustrative-cooling",
+  "base": "base.pptx",
+  "mode": "create",
+  "audience": "Engineering research group",
+  "max_slides": 4,
+  "seconds": 180,
+  "slides": [
+    {
+      "role": "question",
+      "layout": "slideLayout1.xml",
+      "seconds": 20,
+      "claim": "Cooling time in a bench test",
+      "slots": {
+        "0": "Cooling time in a bench test",
+        "1": "A comparison of plain and finned sleeves"
+      },
+      "points": {
+        "0": 34,
+        "1": 20
+      },
+      "cue": "Ask whether the sleeve could change cooling time without changing the fan setting.",
+      "bridge": "First define what counts as a complete cooling run.",
+      "evidence": [
+        {
+          "source": "example.txt",
+          "page": 1,
+          "locator": "Question",
+          "kind": "question",
+          "quote": "Does the finned sleeve shorten cooling time under a fixed fan setting?"
+        }
+      ]
+    },
+    {
+      "role": "method",
+      "layout": "slideLayout2.xml",
+      "seconds": 45,
+      "claim": "Each run used the same temperature range",
+      "slots": {
+        "0": "Each run used the same temperature range",
+        "1": [
+          "The probe timed cooling from 60 °C to 40 °C.",
+          "The fan speed stayed fixed.",
+          "The sleeves alternated between runs."
+        ]
+      },
+      "points": {
+        "0": 28,
+        "1": 20
+      },
+      "cue": "Explain why the same endpoints make these times comparable.",
+      "bridge": "Compare the medians under that single fan setting.",
+      "evidence": [
+        {
+          "source": "example.txt",
+          "page": 1,
+          "locator": "Methods",
+          "kind": "method",
+          "quote": "The same probe recorded the time to cool from 60 °C to 40 °C. The fan speed stayed fixed. The two sleeves were tested in alternating order."
+        }
+      ]
+    },
+    {
+      "role": "result",
+      "layout": "slideLayout4.xml",
+      "seconds": 50,
+      "claim": "The finned sleeve had a shorter median time",
+      "slots": {
+        "0": "The finned sleeve had a shorter median time",
+        "1": [
+          "Both sleeves cooled through the same temperature range.",
+          "Table 1 reports medians for the two sleeves."
+        ],
+        "2": {
+          "row_quotes": ["Plain sleeve 12 min", "Finned sleeve 9 min"],
+          "table": [
+            [
+              "Sleeve",
+              "Median"
+            ],
+            [
+              "Plain",
+              "12 min"
+            ],
+            [
+              "Finned",
+              "9 min"
+            ]
+          ]
+        }
+      },
+      "points": {
+        "0": 26,
+        "1": 18,
+        "2": 17
+      },
+      "cue": "Read the plain sleeve first, then the finned sleeve. Each entry summarizes runs rather than a single measurement.",
+      "bridge": "Ask how much of this comparison carries over to other fan settings.",
+      "evidence": [
+        {
+          "source": "example.txt",
+          "page": 2,
+          "locator": "Table 1",
+          "kind": "result",
+          "quote": "Table 1. Median cooling time in matched bench runs Plain sleeve 12 min Finned sleeve 9 min The median was lower with the finned sleeve.",
+          "label": "Table 1"
+        }
+      ]
+    },
+    {
+      "role": "limitation",
+      "layout": "slideLayout2.xml",
+      "seconds": 35,
+      "claim": "The comparison applies to one fan speed",
+      "slots": {
+        "0": "The comparison applies to one fan speed",
+        "1": [
+          "The bench test used a single fan setting.",
+          "The summary does not show how the difference varies across speeds."
+        ]
+      },
+      "points": {
+        "0": 28,
+        "1": 20
+      },
+      "cue": "Keep the conclusion tied to the measured condition.",
+      "bridge": "Invite questions about which additional fan settings would be informative.",
+      "evidence": [
+        {
+          "source": "example.txt",
+          "page": 2,
+          "locator": "Limitations",
+          "kind": "limitation",
+          "quote": "A single fan speed was tested. The available summary does not establish uncertainty across fan speeds."
+        }
+      ],
+      "limit": "The published summary provides no estimate across fan settings."
+    }
+  ]
+}
