@@ -60,7 +60,9 @@ def pdf(p):
         colors={len(a[k]) for a in draws for k in ('color','fill') if a.get(k)}
         colors.update(i.get('colorspace') for i in infos)
         colors.update(len(t['color']) for t in page.get_texttrace() if isinstance(t.get('color'),tuple))
-        alpha=any(a.get(k,1) is not None and a.get(k,1)<1 for a in draws for k in ('stroke_opacity','fill_opacity'))
+        alpha=any(a.get(col) is not None and a.get(k) is not None and 0<a[k]<1 for a in draws
+                  for k,col in [('stroke_opacity','color'),('fill_opacity','fill')])
+        alpha=alpha or min(page.get_pixmap(matrix=fitz.Matrix(2,2),alpha=True).samples[3::4])<255
         alpha=alpha or any(i[1] for i in page.get_images())
         return dict(format='PDF',pages=len(doc),width_mm=page.rect.width*25.4/72,height_mm=page.rect.height*25.4/72,
           vector=any(a.get('color') or any(i[0]!='re' for i in a['items']) for a in draws),
@@ -118,7 +120,8 @@ def pdf_alt(p):
     images=[v.get_object() for v in res['/XObject'].values() if v.get_object()['/Subtype']=='/Image'] if '/XObject' in res else []
     alpha|=any('/SMask' in x for x in images)
     with pdfium.PdfDocument(p.read_bytes()) as pdfdoc:
-        img=pdfdoc[0].render(scale=2).to_pil().copy()
+        img=pdfdoc[0].render(scale=2,fill_color=(255,255,255,0)).to_pil().convert('RGBA').copy()
+        alpha|=img.getchannel('A').getextrema()[0]<255
     color=paint_mode(bool(paints & {b'rg',b'RG'}) or '/DeviceRGB' in image_spaces,
                      bool(paints & {b'k',b'K'}) or '/DeviceCMYK' in image_spaces,
                      bool(paints & {b'g',b'G'}) or '/DeviceGray' in image_spaces)
@@ -142,6 +145,10 @@ def eps(p):
     body=s.split('%%EndProlog')[-1]
     widths=[float(t) for t in re.findall(r'^([\d.]+) setlinewidth',body,re.M)]
     names=re.findall(r'^/(\S+) [\d.]+ selectfont',body,re.M)
+    from fontTools.agl import toUnicode
+    groups=re.split(r'(?m)^/\S+ [\d.]+ selectfont',body)[1:]
+    text='\n'.join(''.join(toUnicode(n) or '\ufffd' for n in re.findall(
+        r'/(\S+)\s+glyphshow\b',line)) for line in groups)
     defined=re.findall(r'^\s*/FontName\s+/(\S+)',s,re.M)
     gs=next((shutil.which(k) for k in ['gs','gswin64c','gswin32c'] if shutil.which(k)),None)
     with tempfile.TemporaryDirectory() as d:
@@ -152,7 +159,7 @@ def eps(p):
         subprocess.run(cmd,check=True,capture_output=True,timeout=60)
         with Image.open(out) as im: img=im.copy()
     return dict(format='EPS',pages=1,width_mm=(r-x)*25.4/72,height_mm=(b-y)*25.4/72,
-        bbox=box,integer_bbox=bbox('BoundingBox'),fonts=names,font_types=re.findall(r'/FontType\s+(\d+)',s),
+        bbox=box,integer_bbox=bbox('BoundingBox'),fonts=names,text=text,font_types=re.findall(r'/FontType\s+(\d+)',s),
         fonts_embedded=bool(names) and set(names)<=set(defined) and ('/sfnts' in s or '/CharStrings' in s),
         min_line_width_pt=min(widths,default=None),vector=bool(re.search(r'\b(?:lineto|curveto|l|c)\b',body)),
         color_mode=paint_mode('setrgbcolor' in body or 'colorimage' in body,'setcmykcolor' in body,'setgray' in body),
@@ -189,9 +196,12 @@ def inspect_file(p,c,source=None):
         k=aliases.get(key,key)
         v=m.get(k)
         ok=False
-        if k in ('width_mm','height_mm'):
+        if re.fullmatch(r'(width|height)_(mm|cm|in|pt)',k):
+            dim,unit=k.split('_')
+            scale={'mm':1,'cm':10,'in':25.4,'pt':25.4/72}[unit]
+            v=m[dim+'_mm']/scale
             tol=float(c.get('tolerance_mm',12.71/min(m['dpi']) if 'dpi' in m else .01))
-            ok=abs(v-float(r))<=tol
+            ok=abs(v-float(r))*scale<=tol
         elif k=='dpi':
             if v: ok=all(abs(x-float(r))<.01 for x in v)
             elif m.get('image_ppi'): v=m['image_ppi']; ok=min(v)>=float(r)-.01
@@ -233,7 +243,10 @@ def inspect_file(p,c,source=None):
         for k in ('min_font_size_pt','min_line_width_pt','min_linewidth_pt','font_family'):
             if k in checks and (k=='min_font_size_pt' or m['format']=='TIFF'):
                 checks[k]['basis']='artist before rasterization; not a file property'
-        if source.get('partial_alpha') and m['format']=='EPS':
+        info=source.get('flattening',{})
+        if info.get('requested'):
+            add('alpha_preservation','no unresolved alpha and acceptable local paint difference',info,info['ok'])
+        elif source.get('partial_alpha') and m['format']=='EPS':
             add('alpha_preservation','precompose partial transparency before EPS export',source['partial_alpha'],False)
         if source['source_min_ppi'] is not None and c.get('dpi'):
             add('source_sampling_ppi',c['dpi'],source['source_min_ppi'],source['source_min_ppi']>=float(c['dpi'])-.01)

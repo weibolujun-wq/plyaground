@@ -12,18 +12,35 @@ from matplotlib.collections import Collection
 from matplotlib.image import AxesImage
 from PIL import Image
 from preflight import inspect_file,check,canonical,read,save
+from composite import flatten
 
 def normalize(c):
     c=dict(c)
+    for field in ('transparent','transparency','allow_raster','allow_bleed','allow_layout',
+                  'vector','vector_required','require_vector','fonts_embedded','embed_fonts','forbid_type3'):
+        if field in c and type(c[field]) is not bool:
+            raise ValueError(field+' must be a JSON boolean')
+    if 'required_text' in c and (not isinstance(c['required_text'],list) or not c['required_text']
+                                 or not all(isinstance(t,str) and t.strip() for t in c['required_text'])):
+        raise ValueError('required_text must be an array of nonempty strings')
     for a,k in [('resolution_dpi','dpi'),('color_space','color_mode'),('min_linewidth_pt','min_line_width_pt'),('transparency','transparent')]:
         if a in c:
             if k in c and c[k]!=c[a]: raise ValueError('conflicting '+k)
             c[k]=c[a]
+    for dim in ('width','height'):
+        target=dim+'_mm'
+        for unit,factor in (('cm',10),('in',25.4),('pt',25.4/72)):
+            key=dim+'_'+unit
+            if key not in c: continue
+            mm=float(c[key])*factor
+            if target in c and not math.isclose(float(c[target]),mm,abs_tol=1e-7):
+                raise ValueError('conflicting '+target)
+            c[target]=mm
     return c
 
 def inputs(c):
     name=c['file_name']
-    if not name or any(x in name for x in ('/','\\',':','\0')): raise ValueError('unsafe filename')
+    if not isinstance(name,str) or not name.strip() or any(x in name for x in ('/','\\',':','\0')): raise ValueError('unsafe filename')
     fmt=canonical(c.get('format',Path(name).suffix[1:]))
     if fmt not in ('TIFF','EPS','PDF') or canonical(Path(name).suffix[1:])!=fmt:
         raise ValueError('format and suffix mismatch')
@@ -130,7 +147,7 @@ def run(req,script,dest):
     name,fmt=inputs(c)
     dest.mkdir(parents=True,exist_ok=True)
     p=dest/name
-    if p.exists(): raise FileExistsError('use a clean output directory')
+    if p.exists() or (dest/'preflight.json').exists(): raise FileExistsError('use a clean output directory')
     if p.is_symlink() or p.resolve() in (req.resolve(),script.resolve()): raise ValueError('unsafe output')
     with tempfile.TemporaryDirectory(dir=dest) as d, warnings.catch_warnings(record=True) as notes:
         warnings.simplefilter('always')
@@ -139,14 +156,23 @@ def run(req,script,dest):
         sys.path.insert(0,str(script.resolve().parent))
         try:
             with mpl.rc_context():
-                spec.loader.exec_module(module)
+                previous=Path.cwd()
+                try:
+                    os.chdir(script.resolve().parent)
+                    spec.loader.exec_module(module)
+                    mpl.rcParams.update({'pdf.fonttype':42,'ps.fonttype':42,'pdf.use14corefonts':False,
+                        'ps.useafm':False,'savefig.bbox':None,'text.usetex':False})
+                    fig=module.make_figure()
+                finally:
+                    os.chdir(previous)
                 mpl.rcParams.update({'pdf.fonttype':42,'ps.fonttype':42,'pdf.use14corefonts':False,
-                    'ps.useafm':False,'savefig.bbox':None,'text.usetex':False})
-                fig=module.make_figure()
-                mpl.rcParams.update({'pdf.fonttype':42,'ps.fonttype':42,'savefig.bbox':None})
+                                     'ps.useafm':False,'savefig.bbox':None})
                 dpi,source=prepare(fig,c,fmt)
+                source['flattening']=flatten(fig,fmt,c)
                 tmp=Path(d)/name
                 export(fig,tmp,c,fmt,dpi)
+                import matplotlib.pyplot as plt
+                plt.close(fig)
         finally: sys.path.pop(0)
         source['warnings']=sorted(set(str(n.message) for n in notes))
         report=inspect_file(tmp,c,source)
@@ -161,7 +187,8 @@ if __name__=='__main__':
         report=run(req,script,dest)
     except Exception as e:
         dest.mkdir(exist_ok=True,parents=True)
-        save(dest/'preflight.json',{'all_pass':False,'checks':{'export':check('readable file',None,False)},'error':str(e)})
+        if not (dest/'preflight.json').exists():
+            save(dest/'preflight.json',{'all_pass':False,'checks':{'export':check('readable file',None,False)},'error':str(e)})
         raise
     print(json.dumps({'file':report['file_name'],'all_pass':report['all_pass'],'failed':[k for k,v in report['checks'].items() if not v['pass']]}))
     sys.exit(0 if report['all_pass'] else 2)

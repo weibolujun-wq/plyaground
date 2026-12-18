@@ -11,11 +11,12 @@ description: 根据技术要求从 make_figure() 导出 TIFF、PDF 或 EPS，回
 
 建立原字段、单位、目标、比较符、容差、实测来源、报告字段的对照表。核实毫米、厘米、英寸、点、像素及十进制 MB 与 MiB 的区别。file_name 保持原值和大小写。读 make_figure 返回对象，核对数据系列、坐标范围、对数轴、刻度、标签、公式、图例和面板数量。记录原图与要求的摘要。若代码依赖相对路径，先在工作区保持原始目录关系。
 
-入口位于 /skills/weekly-skill。需要 Python 3.10+、Matplotlib、Pillow，PDF 需要 PyMuPDF 或 pypdf 配合 pypdfium2，EPS 需要 Ghostscript 命令 gs。先探测实际依赖和字体，不要承诺未运行的软件兼容性。
+将 S 设为本文件所在目录，优先使用实际挂载位置。需要 Python 3.10+、Matplotlib、Pillow，PDF 需要 PyMuPDF 或 pypdf 配合 pypdfium2，EPS 需要 Ghostscript 命令 gs 和 fontTools。先探测实际依赖和字体，不要承诺未运行的软件兼容性。作图脚本在其所在目录加载和调用，相对路径引用的素材与脚本一起保留。
 
 ```sh
 S=/skills/weekly-skill
 python3 "$S/export_artwork.py" /app/work/requirements.json /app/work/plot.py /app/work/run01
+python3 "$S/handoff.py" /app/work/requirements.json /app/work/plot.py /app/work/run01
 ```
 
 将路径替换为实际案例文件。每轮用新目录。退出码 0 代表已列自动项通过，2 代表有不合格项，异常时读取错误报告。若输入结构不同，在工作区复制脚本或写适配器保留原配置和映射，用原要求调用最终入口。保留原字段含义，逐一核对未识别的字段；禁止通过删除失败项目使 all_pass 变真。
@@ -23,6 +24,8 @@ python3 "$S/export_artwork.py" /app/work/requirements.json /app/work/plot.py /ap
 基础配置见 example.json。支持 width_mm、height_mm、dpi、color_mode、compression、min_line_width_pt、min_font_size_pt、max_file_size_bytes、max_file_size_mb、transparent、fonts_embedded、font_family、vector、required_text 数组、min_image_dpi、tolerance_mm。allow_layout 允许必要时调整布局，allow_bleed 仅用于明确规定出血的图。未指定一边尺寸则按原比例计算。嵌套或复合规则需展开后按工单还原，未知硬性指标默认失败。
 
 若配置写作 forbid_type3，measured 表示文件字体均非 Type 3。allow_raster 的 measured 表示实际含有位图，禁止时须为 false。color_mode 对 PDF/EPS 只筛查绘图操作和常见图像色彩空间，不能替代 ICC 检验。区分背景透明、允许透明和实际使用了透明三种语义。transparent 默认比较是否实际使用透明。若仅规定允许，另建“允许值或未使用”的判据。对 min_image_dpi 同时报告嵌图占位分辨率和可取得的原始采样率。
+
+尺寸字段还支持 width_cm、height_cm、width_in、height_in、width_pt、height_pt。保留原单位检查，同时换算毫米。同一边多个值矛盾时停止。布尔值要用 JSON true 或 false。背景色 background 为导出选项，若工单指定了背景实测，需另取图外空白区像素核验。禁止将工单里的字符串 "false" 当成真。
 
 ## 导出与复核
 
@@ -36,8 +39,12 @@ python3 "$S/export_artwork.py" /app/work/requirements.json /app/work/plot.py /ap
 
 ## 验收与返工
 
+composite.py 在 EPS 以及明确禁止透明的 PDF 上尝试局部配色合成。查看 source_diagnostics.flattening 中的 operations 和 unresolved。12 × 12 像素局部色差及大色差像素计数只筛查合成改变，不能代替终稿对照。保留半透明曲线、复杂对象或色块交叠导致失败时，按上面的图层策略返工。EPS 的 required_text 仅由标准 glyphshow 和字形名还原，公式、特殊字体和字形顺序另查。
+
 使用实际文件再渲染。PDF 可用 pdftoppm，EPS 用 Ghostscript 安全模式，TIFF 完整解码。整图、四角和关键标注分别放大查看，原图和终稿按相同物理尺寸并排比较。逐一核对标题、刻度、图例、希腊字母、负号、数学符号、虚线、颜色和稠密区域。自动边缘检查只作筛查。白底空图、字体替换、重叠和剪裁要另核。若无视觉检查能力，标注未核实。不要给不确定项目写 pass=true。
 
 针对失败项一次改一个因素，重新调用 make_figure 并重新导出。文件过大先尝试允许的无损压缩、字体子集和冗余资源清理，禁止偷偷降低 dpi 或整图栅格化。预留最后 150 秒用于复核。preflight.py 可以独立回读，命令为 python3 preflight.py 要求.json 成品文件 新报告.json。独立回读无法恢复源对象测量。
 
 按原报告规范整理 preflight.json。每个硬性要求均有 required、measured、pass，附测量方法和单位，无法测量用 null 和 false，all_pass 为所有单项严格逻辑与。图稿任何字节变化后重算所有指标和 SHA256。将 file_name 指定文件和报告放到 /app/output。最后按原 output_contract 写 result.json，保持 case_id 值与类型，路径用规定的相对路径，逐项验证必填键、类型、文件非空、可打开、报告与成品一致。结果不完整时写明原因和限制，不把示例交作正式结果。
+
+交付前用同一环境复跑 python3 "$S/handoff.py" /app/work/requirements.json /app/work/plot.py /app/output /input/case.json。此命令在默认报告结构下核验输入与成品摘要、重新解码或渲染成品、重算文件指标，对比报告并检查 case_id 和 output_contract.required 中的顶层字段名。源对象证据仍取自导出记录。要求另一种报告结构时先核验原报告再映射，逐项与工单复核。若案例未给 case_id 则省去最后一个参数并独立检查 result.json。最后检查结果字段的类型、嵌套结构和路径。禁止用手填通过状态替代实际渲染。
