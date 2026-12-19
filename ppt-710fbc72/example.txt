@@ -1,0 +1,9 @@
+Teaching example. Cooling time in a bench test
+Question. Does the finned sleeve shorten cooling time under a fixed fan setting?
+Methods. The same probe recorded the time to cool from 60 °C to 40 °C. The fan speed stayed fixed. The two sleeves were tested in alternating order.
+---PAGE---
+Table 1. Median cooling time in matched bench runs
+Plain sleeve  12 min
+Finned sleeve  9 min
+The median was lower with the finned sleeve.
+Limitations. A single fan speed was tested. The available summary does not establish uncertainty across fan speeds.
