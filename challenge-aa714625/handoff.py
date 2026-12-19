@@ -4,6 +4,7 @@ from hashlib import sha256
 import sys,json
 from export_artwork import normalize,inputs
 from preflight import read,inspect_file
+from contract import verify_result
 
 def stable(x):
     return json.dumps(x,sort_keys=True,allow_nan=False,separators=(',',':'))
@@ -30,13 +31,7 @@ def verify(req,script,folder,case=None):
     if case:
         spec=read(case)
         result=read(folder/'result.json')
-        if not isinstance(result,dict) or 'case_id' not in spec or 'case_id' not in result or stable(result['case_id'])!=stable(spec['case_id']):
-            raise ValueError('case_id missing or changed')
-        contract=spec.get('output_contract')
-        if isinstance(contract,dict) and isinstance(contract.get('required'),list):
-            for field in contract['required']:
-                if isinstance(field,str) and field not in result:
-                    raise ValueError('missing result field: '+field)
+        verify_result(spec,result,name)
     return r['measurements']['sha256']
 
 if __name__=='__main__':

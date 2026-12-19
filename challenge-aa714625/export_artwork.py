@@ -13,6 +13,7 @@ from matplotlib.image import AxesImage
 from PIL import Image
 from preflight import inspect_file,check,canonical,read,save
 from composite import flatten
+from visual import empty_panels, overlaps, reference, pixel_hash
 
 def normalize(c):
     c=dict(c)
@@ -118,7 +119,8 @@ def prepare(fig,c,fmt):
     texts=visible_text()
     families=sorted({font_manager.get_font(font_manager.findfont(t.get_fontproperties())).family_name for t in texts})
     partial=sum(1 for a in fig.findobj() if a.get_visible() and isinstance(a.get_alpha(),(float,int)) and 0<a.get_alpha()<1)
-    return dpi,dict(resolved_families=families,partial_alpha=partial,min_font_size_pt=min((float(t.get_fontsize()) for t in texts),default=None),text_outside=bad,artist_min_line_pt=min(widths,default=None),source_min_ppi=min(ppi,default=None))
+    return dpi,dict(text_collisions=overlaps(texts,can.get_renderer()),
+                    empty_panels=empty_panels(fig),resolved_families=families,partial_alpha=partial,min_font_size_pt=min((float(t.get_fontsize()) for t in texts),default=None),text_outside=bad,artist_min_line_pt=min(widths,default=None),source_min_ppi=min(ppi,default=None))
 
 def export(fig,p,c,fmt,dpi):
     transparent=c.get('transparent',False)
@@ -137,8 +139,11 @@ def export(fig,p,c,fmt,dpi):
                 base.paste(im,mask=im.getchannel('A'))
                 im=base
             encoded=io.BytesIO()
-            im.convert(mode).save(encoded,format='TIFF',dpi=(dpi,dpi),compression=comp)
+            pixels=im.convert(mode)
+            digest=pixel_hash(pixels)
+            pixels.save(encoded,format='TIFF',dpi=(dpi,dpi),compression=comp)
         p.write_bytes(encoded.getvalue())
+        return digest
     else:
         fig.savefig(p,format=fmt.lower(),**opts)
 
@@ -170,7 +175,11 @@ def run(req,script,dest):
                 dpi,source=prepare(fig,c,fmt)
                 source['flattening']=flatten(fig,fmt,c)
                 tmp=Path(d)/name
-                export(fig,tmp,c,fmt,dpi)
+                if fmt!='TIFF':
+                    source['reference']=reference(fig,c)
+                digest=export(fig,tmp,c,fmt,dpi)
+                if digest:
+                    source['pixel_hash']=digest
                 import matplotlib.pyplot as plt
                 plt.close(fig)
         finally: sys.path.pop(0)

@@ -2,6 +2,7 @@
 import io,json,re,sys,os,math,subprocess,tempfile,shutil,hashlib
 from pathlib import Path
 from PIL import Image,ImageChops
+from visual import compare,pixel_hash
 
 def read(p):
     def unique(pairs):
@@ -40,6 +41,12 @@ def paint_mode(rgb,cmyk,gray):
     if rgb and cmyk: return 'mixed'
     return 'CMYK' if cmyk else 'RGB' if rgb else 'L' if gray else None
 
+def transparent_in_page(channel, page_width, page_height):
+    # A fractional final device pixel can include unpainted area outside the page.
+    w = min(channel.width, max(1, math.floor(page_width + 1e-5)))
+    h = min(channel.height, max(1, math.floor(page_height + 1e-5)))
+    return channel.crop((0,0,w,h)).getextrema()[0] < 255
+
 def pdf(p):
     try:
         import fitz
@@ -62,7 +69,9 @@ def pdf(p):
         colors.update(len(t['color']) for t in page.get_texttrace() if isinstance(t.get('color'),tuple))
         alpha=any(a.get(col) is not None and a.get(k) is not None and 0<a[k]<1 for a in draws
                   for k,col in [('stroke_opacity','color'),('fill_opacity','fill')])
-        alpha=alpha or min(page.get_pixmap(matrix=fitz.Matrix(2,2),alpha=True).samples[3::4])<255
+        mask=page.get_pixmap(matrix=fitz.Matrix(2,2),alpha=True)
+        channel=Image.frombytes('L',(mask.width,mask.height),mask.samples[3::4])
+        alpha=alpha or transparent_in_page(channel,page.rect.width*2,page.rect.height*2)
         alpha=alpha or any(i[1] for i in page.get_images())
         return dict(format='PDF',pages=len(doc),width_mm=page.rect.width*25.4/72,height_mm=page.rect.height*25.4/72,
           vector=any(a.get('color') or any(i[0]!='re' for i in a['items']) for a in draws),
@@ -121,7 +130,7 @@ def pdf_alt(p):
     alpha|=any('/SMask' in x for x in images)
     with pdfium.PdfDocument(p.read_bytes()) as pdfdoc:
         img=pdfdoc[0].render(scale=2,fill_color=(255,255,255,0)).to_pil().convert('RGBA').copy()
-        alpha|=img.getchannel('A').getextrema()[0]<255
+        alpha|=transparent_in_page(img.getchannel('A'),*(2*x for x in pdfdoc[0].get_size()))
     color=paint_mode(bool(paints & {b'rg',b'RG'}) or '/DeviceRGB' in image_spaces,
                      bool(paints & {b'k',b'K'}) or '/DeviceCMYK' in image_spaces,
                      bool(paints & {b'g',b'G'}) or '/DeviceGray' in image_spaces)
@@ -250,6 +259,16 @@ def inspect_file(p,c,source=None):
             add('alpha_preservation','precompose partial transparency before EPS export',source['partial_alpha'],False)
         if source['source_min_ppi'] is not None and c.get('dpi'):
             add('source_sampling_ppi',c['dpi'],source['source_min_ppi'],source['source_min_ppi']>=float(c['dpi'])-.01)
+        add('visible_data',[],source['empty_panels'],not source['empty_panels'])
+        add('text_overlap',[],source['text_collisions'],not source['text_collisions'])
+        checks['visible_data']['basis']='prepared axes, indices starting at zero'
+        checks['text_overlap']['basis']='source text boxes, intersection >=25% of smaller area'
+        if m['format']=='TIFF':
+            decoded=pixel_hash(im)
+            add('decoded_pixels',source.get('pixel_hash'),decoded,decoded==source.get('pixel_hash'))
+        else:
+            match=compare(flat,source['reference']) if source.get('reference') else None
+            add('render_match','missing ink <= max(8 pixels, 4% of reference)',match,match and match['ok'])
         add('text_outside',[],source['text_outside'],not source['text_outside'])
         missing=[s for s in source['warnings'] if 'missing from font' in s.lower() or 'glyph' in s.lower()]
         add('missing_glyphs',[],missing,not missing)

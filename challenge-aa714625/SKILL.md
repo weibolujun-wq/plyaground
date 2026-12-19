@@ -11,10 +11,10 @@ description: 根据技术要求从 make_figure() 导出 TIFF、PDF 或 EPS，回
 
 建立原字段、单位、目标、比较符、容差、实测来源、报告字段的对照表。核实毫米、厘米、英寸、点、像素及十进制 MB 与 MiB 的区别。file_name 保持原值和大小写。读 make_figure 返回对象，核对数据系列、坐标范围、对数轴、刻度、标签、公式、图例和面板数量。记录原图与要求的摘要。若代码依赖相对路径，先在工作区保持原始目录关系。
 
-将 S 设为本文件所在目录，优先使用实际挂载位置。需要 Python 3.10+、Matplotlib、Pillow，PDF 需要 PyMuPDF 或 pypdf 配合 pypdfium2，EPS 需要 Ghostscript 命令 gs 和 fontTools。先探测实际依赖和字体，不要承诺未运行的软件兼容性。作图脚本在其所在目录加载和调用，相对路径引用的素材与脚本一起保留。
+将 S 设为本文件所在目录，优先使用实际挂载位置。需要 Python 3.10+、Matplotlib、NumPy、Pillow，PDF 需要 PyMuPDF 或 pypdf 配合 pypdfium2，EPS 需要 Ghostscript 命令 gs 和 fontTools。如需验证完整 JSON Schema，请准备 jsonschema 4.18+。先探测实际依赖和字体，不要承诺未运行的软件兼容性。作图脚本在其所在目录加载和调用，相对路径引用的素材与脚本一起保留。
 
 ```sh
-S=/skills/weekly-skill
+: "${S:?先把 S 设为包含 SKILL.md 的实际目录}"
 python3 "$S/export_artwork.py" /app/work/requirements.json /app/work/plot.py /app/work/run01
 python3 "$S/handoff.py" /app/work/requirements.json /app/work/plot.py /app/work/run01
 ```
@@ -41,10 +41,14 @@ python3 "$S/handoff.py" /app/work/requirements.json /app/work/plot.py /app/work/
 
 composite.py 在 EPS 以及明确禁止透明的 PDF 上尝试局部配色合成。查看 source_diagnostics.flattening 中的 operations 和 unresolved。12 × 12 像素局部色差及大色差像素计数只筛查合成改变，不能代替终稿对照。保留半透明曲线、复杂对象或色块交叠导致失败时，按上面的图层策略返工。EPS 的 required_text 仅由标准 glyphshow 和字形名还原，公式、特殊字体和字形顺序另查。
 
+先查看 visible_data 和 text_overlap。visual.py 会指出整层数据均隐藏或线条没有有效点的面板，以及文字框相交达到较小框面积四分之一的候选项。核实是否有故意隐藏的辅助层或旋转文字。未经工单同意不得显示已隐藏的数据、修改曲线或删除标签。确认拥挤时在允许范围内调整边距或标签位置，重新导出。
+
+TIFF 检查 decoded_pixels，将编码前的目标模式像素与实际解码像素逐字节做 SHA256 对照。PDF、EPS 的 render_match 比较源画布和回读图，最长边至多 512 像素，允许 3 像素位置偏差。以左上角背景为参照，源图最大通道差至少 55 的像素，在终稿邻域内找不到通道差至少 20 的像素即计为缺失。缺失超过 8 像素且超过参考总数的 4% 时失败。对于低对比、局部细节或复杂底色，必须另看原图与终稿。纯矢量要求需检查 allow_raster=false，路径存在并不保证每条曲线均为矢量。
+
 使用实际文件再渲染。PDF 可用 pdftoppm，EPS 用 Ghostscript 安全模式，TIFF 完整解码。整图、四角和关键标注分别放大查看，原图和终稿按相同物理尺寸并排比较。逐一核对标题、刻度、图例、希腊字母、负号、数学符号、虚线、颜色和稠密区域。自动边缘检查只作筛查。白底空图、字体替换、重叠和剪裁要另核。若无视觉检查能力，标注未核实。不要给不确定项目写 pass=true。
 
 针对失败项一次改一个因素，重新调用 make_figure 并重新导出。文件过大先尝试允许的无损压缩、字体子集和冗余资源清理，禁止偷偷降低 dpi 或整图栅格化。预留最后 150 秒用于复核。preflight.py 可以独立回读，命令为 python3 preflight.py 要求.json 成品文件 新报告.json。独立回读无法恢复源对象测量。
 
 按原报告规范整理 preflight.json。每个硬性要求均有 required、measured、pass，附测量方法和单位，无法测量用 null 和 false，all_pass 为所有单项严格逻辑与。图稿任何字节变化后重算所有指标和 SHA256。将 file_name 指定文件和报告放到 /app/output。最后按原 output_contract 写 result.json，保持 case_id 值与类型，路径用规定的相对路径，逐项验证必填键、类型、文件非空、可打开、报告与成品一致。结果不完整时写明原因和限制，不把示例交作正式结果。
 
-交付前用同一环境复跑 python3 "$S/handoff.py" /app/work/requirements.json /app/work/plot.py /app/output /input/case.json。此命令在默认报告结构下核验输入与成品摘要、重新解码或渲染成品、重算文件指标，对比报告并检查 case_id 和 output_contract.required 中的顶层字段名。源对象证据仍取自导出记录。要求另一种报告结构时先核验原报告再映射，逐项与工单复核。若案例未给 case_id 则省去最后一个参数并独立检查 result.json。最后检查结果字段的类型、嵌套结构和路径。禁止用手填通过状态替代实际渲染。
+交付前用同一环境复跑 python3 "$S/handoff.py" /app/work/requirements.json /app/work/plot.py /app/output /input/case.json。此命令在默认报告结构下核验输入与成品摘要、重新解码或渲染成品、重算文件指标，对比报告并核对 case_id。contract.py 支持字段列表、required、required_fields 及本地 JSON Schema。成品文件名和报告引用必须与刚才复核的 file_name 和 preflight.json 对应。其他路径约定、特殊字段和不同层级须按原工单补充适配后重跑，未识别的合同结构不可直接视为通过。源对象证据仍取自导出记录。要求另一种报告结构时先核验原报告再映射，逐项与工单复核。若案例未给 case_id 则省去最后一个参数并独立检查 result.json。最后检查结果字段的类型、嵌套结构和路径。禁止用手填通过状态替代实际渲染。
